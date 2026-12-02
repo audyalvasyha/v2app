@@ -83,8 +83,8 @@ with base as (
     d.salesman,
     d.pod_reason,
     d.skr_base_unit,
-    -- id customer dipakai dashboard untuk join ke tabel customers
-    -- (tipe di skr_detail bigint, di customers TEXT — dinormalkan
+    -- id customer dipakai dashboard untuk join ke tabel customers_new
+    -- (tipe di skr_detail bigint, di customers_new TEXT — dinormalkan
     -- lewat string di sisi aplikasi).
     d.customer_id,
     -- nomor dokumen pengiriman — ditampilkan di detail per customer
@@ -186,11 +186,12 @@ grant select on public.skr_ringkasan to anon, authenticated;
 -- ═══════════════════════════════════════════════════════════════
 --  View minimal customers untuk dashboard SKR
 --
---  Tabel customers punya telephone_number & nik_salesman yang tidak
---  perlu terekspos ke kunci anon (yang tertanam di bundle browser).
+--  Sumbernya customers_new (tabel aktif); tabel customers lama hanya
+--  backup. customers_new menyimpan telephone_number yang tidak perlu
+--  terekspos ke kunci anon (yang tertanam di bundle browser).
 --  View ini cuma membocorkan dua kolom yang benar-benar dipakai
 --  dashboard: customer_id + customer_name. View dibaca dengan hak
---  akses pemilik (default Postgres), jadi RLS di customers tidak
+--  akses pemilik (default Postgres), jadi RLS di customers_new tidak
 --  menghalangi pembacaan dua kolom ini.
 -- ═══════════════════════════════════════════════════════════════
 drop view if exists public.customers_ringkas;
@@ -199,7 +200,7 @@ create view public.customers_ringkas as
 select
   customer_id,
   customer_name
-from public.customers;
+from public.customers_new;
 
 grant select on public.customers_ringkas to anon, authenticated;
 

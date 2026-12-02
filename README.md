@@ -35,13 +35,14 @@ terdaftar yang bisa mengakses:
 - **Penguncian data (disarankan)**: jalankan `supabase/sql/auth_lockdown.sql`
   di SQL Editor (sekali, aman diulang) supaya API Supabase menolak pembacaan
   tanpa login — tanpa ini, kunci anon yang tertanam di browser masih bisa
-  dipakai menarik data langsung lewat API. Tabel yang dikunci: `equipment`,
+  dipakai menarik data langsung lewat API.   Tabel yang dikunci: `equipment`,
   `maintenance_histories`, `service_logs`, `armada_outbound`, `skr_detail`,
-  dan `customers` — equipment/maintenance/service logs kini **khusus admin
-  utama**, sedangkan SKR/outbound/customers tetap bisa dibaca user terbatas.
+  dan `customers` (backup) + `customers_new` — equipment/maintenance/service
+  logs kini **khusus admin utama**, sedangkan SKR/outbound/customers tetap
+  bisa dibaca user terbatas.
   Form Complaint Board tetap bisa menampilkan daftar nopol untuk user terbatas
   lewat RPC `app_equipment_plates()` yang hanya mengembalikan kolom nopol.
-  Tabel customers ini PII (nomor telepon & NIK salesman) dan dikunci
+  Tabel `customers` (backup) dan `customers_new` ini berisi PII dan dikunci
   **per-kolom**: `authenticated` hanya boleh membaca `customer_id` +
   `customer_name`, jadi tidak ada jalur baca (dashboard, chatbot Tanya Data,
   atau query manual) yang bisa menarik kolom PII-nya. Setelah script
@@ -226,11 +227,13 @@ jawaban supaya jawabannya selalu bisa diperiksa.
 #### Setup
 
 1. Jalankan berurutan di SQL Editor (semua aman diulang):
-   `auth_lockdown.sql` → `salesman.sql` → `skr_ringkasan.sql` →
-   `ai_query.sql` → `tasks.sql` → `ai_tasks.sql` → `ai_memory.sql`.
+   `auth_lockdown.sql` → `salesman.sql` → `customers_new.sql` →
+   `skr_ringkasan.sql` → `ai_query.sql` → `tasks.sql` → `ai_tasks.sql` →
+   `ai_memory.sql`.
    Urutan itu penting: `auth_lockdown.sql` prepares grant untuk
-   `authenticated`, `skr_ringkasan.sql` me-join ke tabel `salesman`, dan
-   `ai_query.sql` membaca keduanya. `ai_tasks.sql` membaca tabel `tasks`,
+   `authenticated`, `customers_new.sql` membuat tabel customer aktif +
+   view `customers_ringkas`, `skr_ringkasan.sql` me-join ke tabel
+   `salesman`, dan `ai_query.sql` membaca keduanya. `ai_tasks.sql` membaca tabel `tasks`,
    jadi jalankan setelah `tasks.sql`. `ai_memory.sql` opsional — tanpa
    script ini Tanya Midaa tetap jalan normal, hanya tidak mengingat
    apa-apa (panel **Ingatan** akan menampilkan petunjuk setup).
@@ -396,7 +399,8 @@ untuk environment Production dan Preview.
 | `maintenance_histories` | Riwayat perbaikan per unit + biaya (IDR) |
 | `service_logs` | Jadwal servis: terakhir & berikutnya (tanggal + odometer) |
 | `armada_outbound` | Pengiriman: freight order, plat, jam keluar/kembali |
-| `customers` | Master customer: `customer_id`, `customer_name` |
+| `customers` | **Backup** master customer lama — tidak dibaca aplikasi |
+| `customers_new` | Master customer aktif: `customer_id`, `customer_name`, `old_sold_to_party`, `telephone_number`, `latitude`, `longitude`, `koordinat` (skrip `customers_new.sql`) |
 | `salesman` | Master salesperson: NIK 8 digit, nama, supervisor, kode area, no HP |
 
 ### SKR: `skr_detail` dan view `skr_ringkasan`
@@ -409,11 +413,12 @@ untuk environment Production dan Preview.
 - kolom ikut tersedia: `customer_id`, `delivery_number`, `sales_office`,
   `distribution_channel`, `qty`, `nilai`, dst.
 
-View `customers_ringkas` mengekspos hanya `customer_id` + `customer_name`
-(tanpa nomor telepon / NIK sales) untuk kebutuhan join nama toko. Akses
-langsung ke `customers` untuk role `authenticated` sendiri juga dibatasi
-per-kolom oleh `auth_lockdown.sql`, jadi kedua kolom PII tersebut tidak
-bisa dibaca dari mana pun kecuali lewat service role.
+View `customers_ringkas` (dibuat di `customers_new.sql`) membaca
+`customers_new` dan mengekspos hanya `customer_id` + `customer_name`
+(tanpa nomor telepon) untuk kebutuhan join nama toko. Akses langsung ke
+`customers_new` untuk role `authenticated` juga dibatasi per-kolom, jadi
+`telephone_number` tidak bisa dibaca dari mana pun kecuali lewat service
+role. Tabel `customers` lama disimpan utuh sebagai backup.
 
 ### Salesman: `salesman`
 

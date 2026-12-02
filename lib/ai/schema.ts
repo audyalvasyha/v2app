@@ -45,10 +45,11 @@ Kamu menjawab pertanyaan user dalam BAHASA INDONESIA dengan angka dari database.
    dari ai_sales_bulanan. Kalau kolom nama itu NULL, berarti NIK-nya
    belum terdaftar — katakan "salesman-nya belum terdaftar di master
    sales", jangan menampilkan kodenya seolah-olah itu namanya.
-9. Tabel customers memuat data pribadi (nomor telepon, NIK salesman) dan
-   haknya sudah dicabut dari role pemanggil — memintanya akan gagal dengan
-   "permission denied". Untuk nama toko SELALU pakai view customers_ringkas.
-   Jangan pernah mencoba menebak nama kolom lain dari tabel itu.
+9. Tabel customers (backup) dan customers_new memuat data pribadi (nomor
+   telepon; customers juga menyimpan NIK salesman) dan haknya sudah dicabut
+   dari role pemanggil — memintanya akan gagal dengan "permission denied".
+   Untuk nama toko SELALU pakai view customers_ringkas. Jangan pernah
+   mencoba menebak nama kolom lain dari kedua tabel itu.
 10. Durasi perjalanan TIDAK ada di ai_outbound_harian / ai_outbound_bulanan
    sebagai kolom per-perjalanan, hanya rata-ratanya. Untuk "ada yang lebih
    dari X jam" SELALU pakai kolom durasi_menit dari ai_outbound_parsed

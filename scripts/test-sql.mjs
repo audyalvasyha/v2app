@@ -92,11 +92,22 @@ await db.exec(`
     delivery_number   text
   );
 
-  create table public.customers (
-    customer_id   text primary key,
-    customer_name text,
+  create table public.customers_new (
+    customer_id      text primary key,
+    customer_name    text,
+    old_sold_to_party text,
     telephone_number text,
-    nik_salesman  text
+    latitude         double precision,
+    longitude        double precision,
+    koordinat        text
+  );
+
+  create table public.salesman (
+    nik text primary key,
+    nama text,
+    supervisor text,
+    kode_area text,
+    telepon text
   );
 
   create table public.equipment (
@@ -152,7 +163,7 @@ await db.exec(`
     ('B 9012 AB', 'Cici', 'Toko pindah',     'KARUNG', '2026-07-15',   4,  '600.000',   101, 'DO-006'),
     ('B 3456 CD', 'Dedi', 'Tidak ada orang', 'KARUNG', '15-07-2026',   6,  '900.000',   103, 'DO-007');
 
-  insert into public.customers (customer_id, customer_name) values
+  insert into public.customers_new (customer_id, customer_name) values
     ('101', 'Toko Merah'), ('102', 'Toko Biru'), ('103', 'Toko Hijau');
 
   insert into public.maintenance_histories
