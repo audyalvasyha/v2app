@@ -13,6 +13,23 @@ export function middleware(request: NextRequest) {
     const host = request.headers.get("host") ?? ""
     const bare = host.split(":")[0].toLowerCase() // buang port di dev
 
+    // Subdomain PWA driver: root, login, dan aset halaman driver.
+    // API tetap dilayani apa adanya (fetch relatif dari PWA).
+    if (bare === "driver.transportbaganbatu.com" || bare === "driver.localhost") {
+        const { pathname, search } = request.nextUrl
+        if (pathname.startsWith("/api") || pathname.startsWith("/_next")) {
+            return NextResponse.next()
+        }
+        if (pathname === "/driver" || pathname.startsWith("/driver/")) {
+            return NextResponse.next()
+        }
+
+        const url = request.nextUrl.clone()
+        url.pathname = pathname === "/" ? "/driver" : `/driver${pathname}`
+        url.search = search
+        return NextResponse.rewrite(url)
+    }
+
     if (bare === "skr.transportbaganbatu.com") {
         const { pathname, search } = request.nextUrl
         // Sudah di dalam /skr/* biarkan lewat (aset, dsb.)
