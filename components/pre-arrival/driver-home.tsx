@@ -9,7 +9,6 @@ import {
   LogOut,
   MapPin,
   MessageCircle,
-  RefreshCw,
   Store,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -382,16 +381,6 @@ export function DriverHome() {
               className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
             />
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => void loadTasks(false)}
-            title="Muat ulang"
-            aria-label="Muat ulang daftar"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </Button>
           <Button
             type="button"
             variant="ghost"
