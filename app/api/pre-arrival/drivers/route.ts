@@ -11,6 +11,7 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 const DRIVER_COLUMNS = "id,nama,nopol,active,created_at,updated_at"
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export async function GET(request: Request) {
   const auth = await requirePreArrivalAdmin(request)
@@ -109,4 +110,35 @@ export async function POST(request: Request) {
     )
   }
   return NextResponse.json({ ok: true, driver: data })
+}
+
+/** Hapus driver. Task lama tetap ada: driver_id jadi null, nopol & nama tetap tersimpan. */
+export async function DELETE(request: Request) {
+  const auth = await requirePreArrivalAdmin(request)
+  if (!auth.ok) return auth.response
+
+  const id = new URL(request.url).searchParams.get("id")?.trim() ?? ""
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: "ID driver tidak valid." }, { status: 400 })
+  }
+
+  const { data, error } = await auth.admin
+    .from("driver_profiles")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle()
+
+  if (error) {
+    return NextResponse.json(
+      {
+        error: isMissingPreArrivalTable(error)
+          ? "Tabel driver belum ada. Jalankan supabase/sql/pre_arrival.sql."
+          : "Gagal menghapus driver.",
+      },
+      { status: isMissingPreArrivalTable(error) ? 503 : 500 },
+    )
+  }
+  if (!data) return NextResponse.json({ error: "Driver tidak ditemukan." }, { status: 404 })
+  return NextResponse.json({ ok: true, id: data.id })
 }

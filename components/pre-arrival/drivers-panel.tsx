@@ -1,13 +1,23 @@
 "use client"
 
 import { useState } from "react"
-import { KeyRound, Plus, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react"
+import { KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, ShieldOff, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -18,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { authHeaders, readApiError } from "@/lib/pre-arrival/client"
+import { normalizePlate } from "@/lib/pre-arrival/format"
 import type { DriverProfile } from "@/lib/pre-arrival/types"
 
 interface DriversPanelProps {
@@ -33,6 +44,11 @@ export function DriversPanel({ token, drivers, loading, onRefresh }: DriversPane
   const [adding, setAdding] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const [editing, setEditing] = useState<DriverProfile | null>(null)
+  const [editNopol, setEditNopol] = useState("")
+  const [editNama, setEditNama] = useState("")
+  const [saving, setSaving] = useState(false)
 
   async function createDriver(event: React.FormEvent) {
     event.preventDefault()
@@ -63,7 +79,7 @@ export function DriversPanel({ token, drivers, loading, onRefresh }: DriversPane
     driver: DriverProfile,
     payload: Record<string, unknown>,
     message: string,
-  ) {
+  ): Promise<boolean> {
     setBusyId(driver.id)
     try {
       const response = await fetch("/api/pre-arrival/drivers", {
@@ -73,10 +89,14 @@ export function DriversPanel({ token, drivers, loading, onRefresh }: DriversPane
       })
       if (!response.ok) {
         toast.error(await readApiError(response, "Gagal memperbarui driver."))
-        return
+        return false
       }
       toast.success(message)
       onRefresh()
+      return true
+    } catch {
+      toast.error("Tidak bisa menghubungi server.")
+      return false
     } finally {
       setBusyId(null)
     }
@@ -85,6 +105,64 @@ export function DriversPanel({ token, drivers, loading, onRefresh }: DriversPane
   function resetPin(driver: DriverProfile) {
     if (!window.confirm(`Reset PIN ${driver.nopol} ke 123?`)) return
     void updateDriver(driver, { resetPin: true }, "PIN direset ke 123.")
+  }
+
+  function openEdit(driver: DriverProfile) {
+    setEditing(driver)
+    setEditNopol(driver.nopol)
+    setEditNama(driver.nama)
+  }
+
+  async function saveEdit(event: React.FormEvent) {
+    event.preventDefault()
+    if (!editing) return
+
+    const nextNopol = normalizePlate(editNopol)
+    const nextNama = editNama.trim()
+    if (!nextNopol || !nextNama) {
+      toast.error("Nopol dan nama wajib diisi.")
+      return
+    }
+    if (nextNopol === editing.nopol && nextNama === editing.nama) {
+      setEditing(null)
+      return
+    }
+
+    setSaving(true)
+    const ok = await updateDriver(
+      editing,
+      { nopol: nextNopol, nama: nextNama },
+      "Data driver diperbarui.",
+    )
+    setSaving(false)
+    if (ok) setEditing(null)
+  }
+
+  async function deleteDriver(driver: DriverProfile) {
+    const confirmed = window.confirm(
+      `Hapus driver ${driver.nopol} (${driver.nama})?\n\n` +
+        "Riwayat tugas tetap tersimpan dengan nopol dan nama. Sesi login driver ikut dihapus. " +
+        "Tindakan ini tidak bisa dibatalkan.",
+    )
+    if (!confirmed) return
+
+    setBusyId(driver.id)
+    try {
+      const response = await fetch(
+        `/api/pre-arrival/drivers?id=${encodeURIComponent(driver.id)}`,
+        { method: "DELETE", headers: authHeaders(token) },
+      )
+      if (!response.ok) {
+        toast.error(await readApiError(response, "Gagal menghapus driver."))
+        return
+      }
+      toast.success(`Driver ${driver.nopol} dihapus.`)
+      onRefresh()
+    } catch {
+      toast.error("Tidak bisa menghubungi server.")
+    } finally {
+      setBusyId(null)
+    }
   }
 
   return (
@@ -165,6 +243,16 @@ export function DriversPanel({ token, drivers, loading, onRefresh }: DriversPane
                           variant="outline"
                           className="gap-1"
                           disabled={busyId === driver.id}
+                          onClick={() => openEdit(driver)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="gap-1"
+                          disabled={busyId === driver.id}
                           onClick={() => resetPin(driver)}
                         >
                           <KeyRound className="h-3.5 w-3.5" /> Reset PIN
@@ -193,6 +281,16 @@ export function DriversPanel({ token, drivers, loading, onRefresh }: DriversPane
                             </>
                           )}
                         </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="gap-1 text-destructive hover:text-destructive"
+                          disabled={busyId === driver.id}
+                          onClick={() => void deleteDriver(driver)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Hapus
+                        </Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -202,6 +300,60 @@ export function DriversPanel({ token, drivers, loading, onRefresh }: DriversPane
           </div>
         </Card>
       )}
+
+      <Dialog
+        open={editing !== null}
+        onOpenChange={(open) => {
+          if (!open && !saving) setEditing(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base">Edit driver</DialogTitle>
+            <DialogDescription className="text-xs">
+              Nopol dipakai driver untuk login, jadi perubahan langsung berlaku. Nama hanya label
+              di dashboard.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={saveEdit} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-driver-nopol" className="text-xs">
+                Nopol
+              </Label>
+              <Input
+                id="edit-driver-nopol"
+                value={editNopol}
+                onChange={(event) => setEditNopol(event.target.value)}
+                placeholder="B 9050 SXV"
+                required
+                autoCapitalize="characters"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-driver-nama" className="text-xs">
+                Nama driver
+              </Label>
+              <Input
+                id="edit-driver-nama"
+                value={editNama}
+                onChange={(event) => setEditNama(event.target.value)}
+                placeholder="Nama driver"
+                required
+              />
+            </div>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline" disabled={saving}>
+                  Batal
+                </Button>
+              </DialogClose>
+              <Button type="submit" disabled={saving}>
+                {saving ? "Menyimpan…" : "Simpan"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
