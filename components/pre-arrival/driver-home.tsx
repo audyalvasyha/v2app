@@ -3,16 +3,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import {
+  AlertTriangle,
   CalendarDays,
   Camera,
   Check,
   LogOut,
   MapPin,
   MessageCircle,
+  Send,
   Store,
 } from "lucide-react"
 import { toast } from "sonner"
 
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -22,6 +25,7 @@ import { usePageTitle } from "@/hooks/use-page-title"
 import {
   FAILURE_REASONS,
   FAILURE_REASON_LABEL,
+  TASK_STATUS_BADGE,
   TASK_STATUS_LABEL,
   type DriverSessionInfo,
   type DriverTask,
@@ -101,13 +105,13 @@ async function compressProof(file: File): Promise<Blob> {
   return blob
 }
 
-const STATUS_DOT: Record<DriverTask["status"], string> = {
-  belum: "bg-neutral-400",
-  wa_dibuka: "bg-sky-600",
-  terkirim: "bg-amber-600",
-  selesai: "bg-emerald-600",
-  gagal: "bg-red-600",
-  dibatalkan: "bg-neutral-300",
+function isFinished(task: DriverTask): boolean {
+  return task.status === "selesai" || task.status === "gagal" || task.status === "dibatalkan"
+}
+
+/** Nomor urut kunjungan; fallback ke urutan tampil bila data kosong. */
+function stepNumber(task: DriverTask, index: number): number {
+  return Number.isFinite(task.urutan) && task.urutan > 0 ? task.urutan : index + 1
 }
 
 export function DriverHome() {
@@ -159,40 +163,35 @@ export function DriverHome() {
     void loadTasks()
   }, [loadTasks])
 
-  const isFinished = useCallback(
-    (task: DriverTask) => task.status === "selesai" || task.status === "gagal",
-    [],
+  // Urutan kerja: toko yang belum tuntas di atas sesuai urutan kunjungan,
+  // toko yang sudah selesai/gagal dikumpulkan di bawah.
+  const openTasks = useMemo(
+    () =>
+      tasks
+        .filter((task) => !isFinished(task))
+        .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
+    [tasks],
   )
-
-  const nextTaskId = useMemo(() => tasks.find((task) => !isFinished(task))?.id, [tasks, isFinished])
-
-  const groups = useMemo(() => {
-    const sorted = [...tasks].sort((a, b) => Number(isFinished(a)) - Number(isFinished(b)))
-    const map = new Map<string, DriverTask[]>()
-    for (const task of sorted) {
-      const list = map.get(task.freight_order) ?? []
-      list.push(task)
-      map.set(task.freight_order, list)
-    }
-    for (const list of map.values()) {
-      list.sort((a, b) => Number(isFinished(a)) - Number(isFinished(b)))
-    }
-    return [...map.entries()].sort(([, a], [, b]) => {
-      const aActive = a.some((task) => !isFinished(task)) ? 0 : 1
-      const bActive = b.some((task) => !isFinished(task)) ? 0 : 1
-      return aActive - bActive
-    })
-  }, [tasks, isFinished])
+  const doneTasks = useMemo(
+    () =>
+      tasks
+        .filter((task) => isFinished(task))
+        .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
+    [tasks],
+  )
 
   const counts = useMemo(() => {
     let done = 0
+    let failed = 0
     for (const task of tasks) {
-      if (task.status === "selesai" || task.status === "gagal") done++
+      if (task.status === "selesai") done++
+      else if (task.status === "gagal" || task.status === "dibatalkan") failed++
     }
-    return { total: tasks.length, done, open: tasks.length - done }
+    return { total: tasks.length, done, failed, open: tasks.length - done - failed }
   }, [tasks])
 
   const progressPct = counts.total === 0 ? 0 : Math.round((counts.done / counts.total) * 100)
+  const isToday = date === todayWib()
 
   function openDatePicker() {
     const input = dateInputRef.current
@@ -296,7 +295,7 @@ export function DriverHome() {
         toast.error(await readError(response, "Gagal menandai selesai."))
         return
       }
-      toast.success("Tugas ditandai selesai.")
+      toast.success(`${task.customer_name} ditandai selesai.`)
       await loadTasks(false)
     } catch {
       toast.error("Tidak bisa menghubungi server. Coba lagi.")
@@ -346,7 +345,7 @@ export function DriverHome() {
       style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 2rem)" }}
     >
       <header className="sticky top-0 z-20 border-b bg-card pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex max-w-[480px] items-center gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-[480px] items-center gap-3 px-4 pt-3 pb-2">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold text-secondary-foreground">
             {initial}
           </div>
@@ -354,32 +353,7 @@ export function DriverHome() {
             <p className="truncate text-sm font-semibold leading-tight">
               {driver?.nama ?? "Memuat…"}
             </p>
-            <p className="truncate text-xs text-muted-foreground">
-              {driver?.nopol ?? "—"} · {formatDateShort(date)}
-            </p>
-          </div>
-          <div className="relative shrink-0">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={openDatePicker}
-              aria-label={`Pilih tanggal, ${formatDateShort(date)}`}
-            >
-              <CalendarDays className="h-4 w-4" />
-              Ganti hari
-            </Button>
-            <input
-              ref={dateInputRef}
-              type="date"
-              value={date}
-              onChange={(event) => {
-                if (event.target.value) setDate(event.target.value)
-              }}
-              tabIndex={-1}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
-            />
+            <p className="truncate text-xs text-muted-foreground">{driver?.nopol ?? "—"}</p>
           </div>
           <Button
             type="button"
@@ -392,48 +366,84 @@ export function DriverHome() {
             <LogOut className="h-4 w-4" />
           </Button>
         </div>
-        {!loading && !error && tasks.length > 0 && (
-          <div className="mx-auto max-w-[480px] px-4 pb-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="text-xs text-muted-foreground">
-                {counts.done} dari {counts.total} toko selesai
-                {date !== todayWib() && " · bukan hari ini"}
-              </p>
-              {date !== todayWib() && (
-                <button
-                  type="button"
-                  onClick={() => setDate(todayWib())}
-                  className="text-xs font-medium text-foreground underline underline-offset-4"
-                >
-                  Kembali hari ini
-                </button>
-              )}
+
+        <div className="mx-auto max-w-[480px] px-4 pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              {loading ? "Memuat tugas…" : `${counts.done} dari ${counts.total} toko selesai`}
+            </p>
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={openDatePicker}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium",
+                  isToday ? "text-muted-foreground" : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                )}
+                aria-label={`Tanggal tugas: ${formatDateShort(date)}. Ketuk untuk ganti hari.`}
+              >
+                <CalendarDays className="h-3.5 w-3.5" />
+                {isToday ? "Hari ini" : formatDateShort(date)}
+              </button>
+              <input
+                ref={dateInputRef}
+                type="date"
+                value={date}
+                onChange={(event) => {
+                  if (event.target.value) setDate(event.target.value)
+                }}
+                tabIndex={-1}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+              />
             </div>
+          </div>
+
+          {!loading && tasks.length > 0 && (
             <div
-              className="mt-2 h-1 overflow-hidden rounded-full bg-secondary"
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary"
               role="progressbar"
               aria-valuenow={progressPct}
               aria-valuemin={0}
               aria-valuemax={100}
+              aria-label={`${counts.done} dari ${counts.total} toko selesai`}
             >
-              <div className="h-full bg-primary transition-all" style={{ width: `${progressPct}%` }} />
+              <div
+                className="h-full rounded-full bg-primary transition-all"
+                style={{ width: `${progressPct}%` }}
+              />
             </div>
-          </div>
-        )}
+          )}
+
+          {!isToday && (
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5">
+              <p className="text-[11px] leading-tight text-amber-700 dark:text-amber-400">
+                Sedang melihat tugas {formatDateShort(date)}, bukan hari ini.
+              </p>
+              <button
+                type="button"
+                onClick={() => setDate(todayWib())}
+                className="shrink-0 text-[11px] font-semibold text-foreground underline underline-offset-4"
+              >
+                Hari ini
+              </button>
+            </div>
+          )}
+        </div>
       </header>
 
-      <main className="mx-auto max-w-[480px] space-y-3 px-4 py-4">
+      <main className="mx-auto max-w-[480px] space-y-4 px-4 py-4">
         {loading ? (
           <div className="space-y-2">
-            <Skeleton className="h-20 w-full rounded-lg" />
-            <Skeleton className="h-20 w-full rounded-lg" />
-            <Skeleton className="h-20 w-full rounded-lg" />
+            <Skeleton className="h-32 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
           </div>
         ) : error ? (
           <Card>
             <CardContent className="space-y-3 py-6">
               <p className="text-sm">{error}</p>
-              <Button type="button" variant="outline" onClick={() => void loadTasks()}>
+              <Button type="button" variant="outline" className="h-10" onClick={() => void loadTasks()}>
                 Coba lagi
               </Button>
             </CardContent>
@@ -450,7 +460,7 @@ export function DriverHome() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="mt-4"
+                className="mt-4 h-9"
                 onClick={() => void loadTasks()}
               >
                 Muat ulang
@@ -458,22 +468,39 @@ export function DriverHome() {
             </CardContent>
           </Card>
         ) : (
-          groups.map(([freightOrder, items]) => {
-            const finished = items.filter((t) => t.status === "selesai" || t.status === "gagal").length
-            return (
-              <section key={freightOrder} className="overflow-hidden rounded-lg border bg-card">
-                <div className="flex items-center justify-between border-b px-4 py-2.5">
-                  <h2 className="text-[13px] font-semibold">FO {freightOrder}</h2>
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    {finished}/{items.length} selesai
+          <>
+            {openTasks.length === 0 ? (
+              <Card className="border-emerald-500/30 bg-emerald-500/5">
+                <CardContent className="flex flex-col items-center py-8 text-center">
+                  <span className="grid h-10 w-10 place-items-center rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                    <Check className="h-5 w-5" />
                   </span>
+                  <p className="mt-3 text-sm font-semibold">Semua toko sudah diproses</p>
+                  <p className="mt-1 max-w-64 text-xs leading-relaxed text-muted-foreground">
+                    {counts.done} toko selesai
+                    {counts.failed > 0 ? `, ${counts.failed} gagal/dibatalkan` : ""}. Tidak ada
+                    tugas tersisa untuk hari ini.
+                  </p>
+                </CardContent>
+              </Card>
+            ) : (
+              <section className="space-y-2.5" aria-label="Toko yang belum selesai">
+                <div className="flex items-baseline justify-between gap-2 px-0.5">
+                  <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                    Belum selesai
+                  </h2>
+                  <p className="text-xs tabular-nums text-muted-foreground">
+                    {counts.open} toko lagi
+                  </p>
                 </div>
-                <ul className="divide-y">
-                  {items.map((task) => (
-                    <TaskRow
+
+                <ul className="space-y-2.5">
+                  {openTasks.map((task, index) => (
+                    <TaskCard
                       key={task.id}
                       task={task}
-                      isNext={nextTaskId === task.id}
+                      order={stepNumber(task, index)}
+                      isNext={index === 0}
                       busy={busyId === task.id}
                       uploading={uploadingId === task.id}
                       failOpen={failTaskId === task.id}
@@ -491,20 +518,45 @@ export function DriverHome() {
                   ))}
                 </ul>
               </section>
-            )
-          })
-        )}
+            )}
 
-        <p className="px-1 pt-1 text-center text-[11px] leading-relaxed text-muted-foreground">
-          Pesan dikirim dari nomor driver. Bukti screenshot wajib sebelum selesai.
-        </p>
+            {doneTasks.length > 0 && (
+              <section className="space-y-2" aria-label="Toko yang sudah diproses">
+                <h2 className="px-0.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  Sudah diproses · {doneTasks.length}
+                </h2>
+                <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+                  {doneTasks.map((task, index) => (
+                    <li key={task.id} className="flex items-center gap-2.5 px-3 py-2.5">
+                      <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-muted text-[10px] font-semibold tabular-nums text-muted-foreground">
+                        {stepNumber(task, index)}
+                      </span>
+                      <p className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
+                        {task.customer_name}
+                      </p>
+                      <Badge variant={TASK_STATUS_BADGE[task.status]} className="h-5 px-2 text-[10px]">
+                        {TASK_STATUS_LABEL[task.status]}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <p className="px-1 pt-1 text-center text-[11px] leading-relaxed text-muted-foreground">
+              Pesan dikirim dari nomor WhatsApp kamu sendiri. Screenshot chat wajib diupload
+              sebelum tugas bisa ditandai selesai.
+            </p>
+          </>
+        )}
       </main>
     </div>
   )
 }
 
-function TaskRow({
+function TaskCard({
   task,
+  order,
   isNext,
   busy,
   uploading,
@@ -521,6 +573,7 @@ function TaskRow({
   onSubmitFail,
 }: {
   task: DriverTask
+  order: number
   isNext: boolean
   busy: boolean
   uploading: boolean
@@ -536,161 +589,218 @@ function TaskRow({
   onFailNote: (note: string) => void
   onSubmitFail: () => void
 }) {
-  const isFirstStep = task.status === "belum"
-  const canWaAgain = task.status === "wa_dibuka" && !task.has_proof
+  const phoneInvalid = !task.phone || task.phone_status !== "ok"
   const canUpload = task.status === "wa_dibuka" || task.status === "terkirim"
   const canComplete = task.status === "terkirim"
-  const canFail = task.status !== "selesai" && task.status !== "gagal"
+  const canWaAgain = task.status === "wa_dibuka" && !task.has_proof
   const mapsUrl =
     task.latitude != null && task.longitude != null
       ? `https://www.google.com/maps/search/?api=1&query=${task.latitude},${task.longitude}`
       : null
 
   const delivery = task.no_delivery.length > 0 ? `DO ${task.no_delivery.join(", ")}` : null
-  const done = task.status === "selesai" || task.status === "gagal"
+
+  const stepHint =
+    task.status === "belum"
+      ? phoneInvalid
+        ? "Nomor WA toko belum valid. Hubungi admin untuk memperbaikinya."
+        : "Langkah 1 · kabari toko lewat WhatsApp"
+      : task.status === "wa_dibuka"
+        ? "Langkah 2 · kirim screenshot chat WhatsApp-nya"
+        : "Langkah 3 · tandai selesai setelah bongkar muat"
+
+  const disabled = busy || uploading
 
   return (
-    <li className={cn(done && "[&_p[data-title]]:text-muted-foreground")}>
-      <div className="px-4 py-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className={cn("mt-1 h-2 w-2 shrink-0 rounded-full", STATUS_DOT[task.status])}
-              />
-              <p data-title className="truncate text-sm font-semibold leading-snug">
-                {task.customer_name}
-              </p>
-              {isNext && (
-                <span className="shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  Berikutnya
-                </span>
-              )}
+    <li
+      className={cn(
+        "overflow-hidden rounded-xl border bg-card",
+        isNext && "border-primary/35 ring-1 ring-primary/10",
+      )}
+    >
+      <div className="p-3.5">
+        <div className="flex items-start gap-2.5">
+          <span
+            className={cn(
+              "mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md text-[11px] font-semibold tabular-nums",
+              isNext ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground",
+            )}
+            aria-label={`Urutan kunjungan ${order}`}
+          >
+            {order}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-sm leading-snug font-semibold">{task.customer_name}</p>
+              <Badge
+                variant={TASK_STATUS_BADGE[task.status]}
+                className="h-5 shrink-0 px-2 text-[10px]"
+              >
+                {TASK_STATUS_LABEL[task.status]}
+              </Badge>
             </div>
-            <p className="mt-1 pl-4 text-xs leading-relaxed text-muted-foreground">
-              {TASK_STATUS_LABEL[task.status]}
+            <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+              FO {task.freight_order}
               {delivery ? ` · ${delivery}` : ""}
             </p>
           </div>
-          {mapsUrl && (
-            <a
-              href={mapsUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 pt-0.5 text-xs font-medium text-muted-foreground underline underline-offset-4"
-            >
-              <MapPin className="h-3.5 w-3.5" />
-              Maps
-            </a>
-          )}
         </div>
 
-        {isFirstStep ? (
-          <Button
-            type="button"
-            className="mt-3 w-full"
-            onClick={onWa}
-            disabled={busy || uploading}
-          >
-            <MessageCircle className="h-4 w-4" />
-            Kabari via WhatsApp
-          </Button>
-        ) : (
-          <div className="mt-3 flex gap-2">
-            {canUpload && (
-              <Button
-                asChild
-                variant="outline"
-                className={cn("flex-1", uploading && "pointer-events-none opacity-60")}
-              >
-                <label className="cursor-pointer">
-                  <Camera className="h-4 w-4" />
-                  {uploading ? "Mengunggah…" : task.has_proof ? "Ganti bukti" : "Upload bukti"}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
-                    disabled={uploading}
-                    onChange={(event) => {
-                      onUpload(event.target.files?.[0])
-                      event.target.value = ""
-                    }}
-                  />
-                </label>
-              </Button>
-            )}
-            {canComplete && (
-              <Button
-                type="button"
-                className="flex-1"
-                onClick={onComplete}
-                disabled={busy || uploading}
-              >
-                <Check className="h-4 w-4" />
-                Selesai
-              </Button>
-            )}
+        <p
+          className={cn(
+            "mt-2.5 text-[11px] leading-relaxed",
+            task.status === "belum" && phoneInvalid
+              ? "text-amber-700 dark:text-amber-400"
+              : "text-muted-foreground",
+          )}
+        >
+          {stepHint}
+        </p>
+
+        <div className="mt-2.5 space-y-2">
+          {task.status === "belum" && (
+            <Button
+              type="button"
+              className="h-11 w-full text-sm"
+              onClick={onWa}
+              disabled={disabled || phoneInvalid}
+            >
+              <MessageCircle className="h-4 w-4" />
+              Kabari via WhatsApp
+            </Button>
+          )}
+
+          {canUpload && (
+            <Button
+              asChild
+              className={cn("h-11 w-full text-sm", uploading && "pointer-events-none opacity-60")}
+            >
+              <label className="cursor-pointer">
+                <Camera className="h-4 w-4" />
+                {uploading ? "Mengunggah…" : task.has_proof ? "Ganti bukti" : "Upload bukti"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  disabled={uploading}
+                  onChange={(event) => {
+                    onUpload(event.target.files?.[0])
+                    event.target.value = ""
+                  }}
+                />
+              </label>
+            </Button>
+          )}
+
+          {canComplete && (
+            <Button
+              type="button"
+              className="h-11 w-full text-sm"
+              onClick={onComplete}
+              disabled={disabled}
+            >
+              <Check className="h-4 w-4" />
+              Tandai selesai
+            </Button>
+          )}
+
+          <div className="flex flex-wrap gap-2">
             {canWaAgain && (
               <Button
                 type="button"
                 variant="outline"
-                className="flex-1"
+                className="h-9 flex-1 text-xs"
                 onClick={onWa}
-                disabled={busy || uploading}
+                disabled={disabled}
               >
-                <MessageCircle className="h-4 w-4" />
-                WA lagi
+                <Send className="h-3.5 w-3.5" />
+                Buka WA lagi
+              </Button>
+            )}
+            {mapsUrl && (
+              <Button asChild variant="outline" className="h-9 flex-1 text-xs">
+                <a href={mapsUrl} target="_blank" rel="noreferrer">
+                  <MapPin className="h-3.5 w-3.5" />
+                  Rute
+                </a>
+              </Button>
+            )}
+            {!failOpen && (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 flex-1 text-xs text-muted-foreground"
+                onClick={onOpenFail}
+                disabled={disabled}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Kendala
               </Button>
             )}
           </div>
-        )}
-
-        {canFail && !failOpen && (
-          <div className="mt-2 flex justify-end">
-            <button
-              type="button"
-              onClick={onOpenFail}
-              disabled={busy || uploading}
-              className="text-xs text-muted-foreground underline underline-offset-4 disabled:opacity-50"
-            >
-              Laporkan kendala
-            </button>
-          </div>
-        )}
+        </div>
 
         {failOpen && (
-          <div className="mt-3 space-y-2 rounded-lg border p-3">
-            <p className="text-[13px] font-medium">Kendala di toko ini</p>
-            <select
-              value={failReason}
-              onChange={(event) => onFailReason(event.target.value as PreArrivalFailureReason)}
-              className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-              aria-label="Alasan gagal"
-            >
-              {FAILURE_REASONS.map((reason) => (
-                <option key={reason} value={reason}>
-                  {FAILURE_REASON_LABEL[reason]}
-                </option>
-              ))}
-            </select>
+          <div className="mt-3 space-y-2.5 rounded-lg border bg-muted/30 p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[13px] font-semibold">Ada kendala di toko ini?</p>
+                <p className="text-[11px] text-muted-foreground">Pilih alasannya, lalu simpan.</p>
+              </div>
+              <button
+                type="button"
+                onClick={onCancelFail}
+                className="shrink-0 text-[11px] text-muted-foreground underline underline-offset-4"
+              >
+                Tutup
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Alasan gagal">
+              {FAILURE_REASONS.map((reason) => {
+                const active = failReason === reason
+                return (
+                  <button
+                    key={reason}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onFailReason(reason)}
+                    className={cn(
+                      "h-9 rounded-md border px-2 text-xs font-medium transition-colors",
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {FAILURE_REASON_LABEL[reason]}
+                  </button>
+                )
+              })}
+            </div>
+
             <Input
               value={failNote}
               onChange={(event) => onFailNote(event.target.value)}
-              placeholder="Catatan (opsional)"
+              placeholder="Catatan tambahan (opsional)"
               maxLength={500}
+              className="h-9 text-sm"
             />
-            <div className="flex gap-2 pt-1">
+
+            <div className="flex gap-2">
               <Button
                 type="button"
-                size="sm"
-                variant="destructive"
+                className="h-10 flex-1 text-sm"
                 onClick={onSubmitFail}
                 disabled={busy}
               >
-                Simpan
+                Simpan kendala
               </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={onCancelFail}>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-10 text-sm"
+                onClick={onCancelFail}
+              >
                 Batal
               </Button>
             </div>
