@@ -57,6 +57,21 @@ export function todayWib(): string {
   }).format(new Date())
 }
 
+/** Timestamp ISO → "01 Des 2026, 14.05 WIB" untuk riwayat audit. */
+export function formatDateTimeWib(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const formatted = new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date)
+  return `${formatted} WIB`
+}
+
 /** "2026-12-01" → "01 Des 2026" untuk tampilan. */
 export function formatDateShort(iso: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)

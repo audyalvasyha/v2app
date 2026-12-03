@@ -179,10 +179,12 @@ export function DriverHome() {
         .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
     [tasks],
   )
+  // “Sudah diproses” hanya selesai/gagal; toko yang dibatalkan admin punya
+  // bagiannya sendiri supaya tidak tampil dua kali.
   const doneTasks = useMemo(
     () =>
       tasks
-        .filter((task) => isFinished(task))
+        .filter((task) => task.status === "selesai" || task.status === "gagal")
         .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
     [tasks],
   )
@@ -209,6 +211,25 @@ export function DriverHome() {
     )
   }, [doneTasks, query])
 
+  const cancelledTasks = useMemo(
+    () =>
+      tasks
+        .filter((task) => task.status === "dibatalkan")
+        .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
+    [tasks],
+  )
+
+  const filteredCancelled = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return cancelledTasks
+    return cancelledTasks.filter((task) =>
+      [task.customer_name, task.freight_order, task.no_delivery.join(" ")]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    )
+  }, [cancelledTasks, query])
+
   // Jaga agar kartu aktif tetap yang terbuka saat daftar berubah (mis. setelah
   // upload bukti, toko itu pindah ke bagian bawah dan toko berikutnya terbuka).
   useEffect(() => {
@@ -221,14 +242,19 @@ export function DriverHome() {
   // Hasil pencarian tunggal langsung dibuka agar tidak perlu ketuk dua kali.
   const autoExpandId = query.trim() && filteredOpen.length === 1 ? filteredOpen[0].id : null
 
+  // Toko yang dibatalkan admin tidak dihitung sebagai beban kunjungan,
+  // tetapi tetap ditampilkan terpisah supaya driver tidak berangkat.
   const counts = useMemo(() => {
     let done = 0
     let failed = 0
+    let cancelled = 0
     for (const task of tasks) {
       if (task.status === "selesai") done++
-      else if (task.status === "gagal" || task.status === "dibatalkan") failed++
+      else if (task.status === "gagal") failed++
+      else if (task.status === "dibatalkan") cancelled++
     }
-    return { total: tasks.length, done, failed, open: tasks.length - done - failed }
+    const active = tasks.length - cancelled
+    return { total: active, done, failed, cancelled, open: active - done - failed }
   }, [tasks])
 
   const progressPct = counts.total === 0 ? 0 : Math.round((counts.done / counts.total) * 100)
@@ -442,7 +468,7 @@ export function DriverHome() {
             </div>
           </div>
 
-          {!loading && tasks.length > 0 && (
+          {!loading && counts.total > 0 && (
             <div
               className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-foreground/10"
               role="progressbar"
@@ -539,6 +565,41 @@ export function DriverHome() {
           </Card>
         ) : (
           <>
+            {filteredCancelled.length > 0 && (
+              <section className="space-y-2" aria-label="Toko yang dibatalkan admin">
+                <div className="flex items-baseline justify-between gap-2 px-0.5">
+                  <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                    Tidak perlu dikunjungi
+                  </h2>
+                  <p className="text-xs tabular-nums text-muted-foreground">
+                    {filteredCancelled.length} toko
+                  </p>
+                </div>
+                <ul className="divide-y overflow-hidden rounded-xl border border-dashed bg-muted/30">
+                  {filteredCancelled.map((task, index) => (
+                    <li key={task.id} className="flex items-center gap-2.5 px-3 py-2.5">
+                      <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-background text-[10px] font-semibold tabular-nums text-muted-foreground">
+                        {stepNumber(task, index)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-muted-foreground">
+                          {task.customer_name}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground">FO {task.freight_order}</p>
+                      </div>
+                      <Badge variant="secondary" className="h-5 shrink-0 px-2 text-[10px]">
+                        Dibatalkan admin
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+                <p className="px-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                  Toko ini tidak perlu dikunjungi. Kalau sudah terlanjur berangkat, konfirmasi ke
+                  admin.
+                </p>
+              </section>
+            )}
+
             {openTasks.length === 0 ? (
               <Card className="border-emerald-500/30 bg-emerald-500/5">
                 <CardContent className="flex flex-col items-center py-8 text-center">
@@ -548,8 +609,9 @@ export function DriverHome() {
                   <p className="mt-3 text-sm font-semibold">Semua toko sudah diproses</p>
                   <p className="mt-1 max-w-64 text-xs leading-relaxed text-muted-foreground">
                     {counts.done} toko selesai
-                    {counts.failed > 0 ? `, ${counts.failed} gagal/dibatalkan` : ""}. Tidak ada
-                    tugas tersisa untuk hari ini.
+                    {counts.failed > 0 ? `, ${counts.failed} gagal` : ""}
+                    {counts.cancelled > 0 ? `, ${counts.cancelled} dibatalkan admin` : ""}. Tidak
+                    ada tugas tersisa untuk hari ini.
                   </p>
                 </CardContent>
               </Card>

@@ -95,6 +95,20 @@ export interface DriverProfile {
   updated_at: string
 }
 
+export type PreArrivalTaskEventAction = "reopen"
+
+/** Satu baris jejak audit koreksi status oleh admin. Append-only. */
+export interface PreArrivalTaskEvent {
+  id: string
+  task_id: string
+  action: PreArrivalTaskEventAction
+  from_status: PreArrivalTaskStatus
+  to_status: PreArrivalTaskStatus
+  reason: string
+  actor_email: string | null
+  created_at: string
+}
+
 export interface ImportPreviewRow {
   key: string
   tanggal: string

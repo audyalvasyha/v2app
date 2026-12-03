@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server"
 
-import { requirePreArrivalAdmin } from "@/lib/pre-arrival/admin-auth"
+import {
+  isMissingPreArrivalTable,
+  requirePreArrivalAdmin,
+} from "@/lib/pre-arrival/admin-auth"
 import { getR2Config, presignProofView } from "@/lib/pre-arrival/r2"
 
 export const runtime = "nodejs"
@@ -8,6 +11,60 @@ export const dynamic = "force-dynamic"
 
 interface RouteContext {
   params: Promise<{ id: string }>
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const REOPENABLE_STATUSES: readonly string[] = ["selesai", "gagal", "dibatalkan"]
+
+/** Riwayat koreksi status (audit) untuk satu task. */
+export async function GET(request: Request, { params }: RouteContext) {
+  const auth = await requirePreArrivalAdmin(request)
+  if (!auth.ok) return auth.response
+
+  const { id } = await params
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: "Task tidak ditemukan." }, { status: 404 })
+  }
+
+  const { data: task, error } = await auth.admin
+    .from("pre_arrival_tasks")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle()
+
+  if (error) {
+    return NextResponse.json(
+      {
+        error: isMissingPreArrivalTable(error)
+          ? "Tabel Pre Arrival belum ada. Jalankan supabase/sql/pre_arrival.sql."
+          : "Gagal memuat task.",
+      },
+      { status: isMissingPreArrivalTable(error) ? 503 : 500 },
+    )
+  }
+  if (!task) {
+    return NextResponse.json({ error: "Task tidak ditemukan." }, { status: 404 })
+  }
+
+  const { data: events, error: eventError } = await auth.admin
+    .from("pre_arrival_task_events")
+    .select("id,task_id,action,from_status,to_status,reason,actor_email,created_at")
+    .eq("task_id", id)
+    .order("created_at", { ascending: false })
+    .limit(50)
+
+  if (eventError) {
+    // Tabel audit belum dimigrasikan: jangan gagalkan halaman, beri tanda.
+    return NextResponse.json(
+      { ok: true, events: [], historyReady: false },
+      { headers: { "Cache-Control": "no-store" } },
+    )
+  }
+
+  return NextResponse.json(
+    { ok: true, events: events ?? [], historyReady: true },
+    { headers: { "Cache-Control": "no-store" } },
+  )
 }
 
 export async function POST(request: Request, { params }: RouteContext) {
@@ -83,6 +140,69 @@ export async function POST(request: Request, { params }: RouteContext) {
       return NextResponse.json({ error: "Gagal menyetujui task." }, { status: 500 })
     }
     return NextResponse.json({ ok: true, task: data })
+  }
+
+  if (action === "reopen") {
+    if (!REOPENABLE_STATUSES.includes(task.status)) {
+      return NextResponse.json(
+        { error: "Hanya task selesai, gagal, atau dibatalkan yang bisa dibuka kembali." },
+        { status: 409 },
+      )
+    }
+
+    const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : ""
+    if (reason.length < 5) {
+      return NextResponse.json(
+        { error: "Alasan koreksi wajib diisi minimal 5 karakter." },
+        { status: 400 },
+      )
+    }
+
+    // Update status + catat audit dalam satu transaksi di database.
+    const { data, error: reopenError } = await auth.admin.rpc("reopen_pre_arrival_task", {
+      p_task_id: id,
+      p_reason: reason,
+      p_actor_id: auth.userId,
+      p_actor_email: auth.email,
+    })
+
+    if (reopenError) {
+      const missing =
+        isMissingPreArrivalTable(reopenError) || reopenError.code === "PGRST202"
+      return NextResponse.json(
+        {
+          error: missing
+            ? "Fitur koreksi belum aktif. Jalankan ulang supabase/sql/pre_arrival.sql."
+            : "Gagal membuka kembali task.",
+        },
+        { status: missing ? 503 : 500 },
+      )
+    }
+
+    const result = (data ?? {}) as {
+      ok?: boolean
+      code?: string
+      from_status?: string
+      to_status?: string
+    }
+    if (!result.ok) {
+      if (result.code === "not_found") {
+        return NextResponse.json({ error: "Task tidak ditemukan." }, { status: 404 })
+      }
+      if (result.code === "not_reopenable") {
+        return NextResponse.json(
+          { error: "Task sudah diproses ulang. Muat ulang daftar." },
+          { status: 409 },
+        )
+      }
+      return NextResponse.json({ error: "Gagal membuka kembali task." }, { status: 400 })
+    }
+
+    return NextResponse.json({
+      ok: true,
+      from_status: result.from_status,
+      to_status: result.to_status,
+    })
   }
 
   if (action === "cancel") {

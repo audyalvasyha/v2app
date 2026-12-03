@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     .eq("driver_id", driver.id)
     .eq("tanggal", date)
     .eq("name_status", "ok")
-    .neq("status", "dibatalkan")
+    // Task yang dibatalkan admin TETAP dikirim supaya driver tidak berangkat.
     .order("freight_order", { ascending: true })
     .order("urutan", { ascending: true })
 

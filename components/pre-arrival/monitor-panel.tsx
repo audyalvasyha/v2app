@@ -1,12 +1,34 @@
 "use client"
 
 import { Fragment, useEffect, useMemo, useState } from "react"
-import { CalendarDays, Eye, RefreshCw, Search, SearchX, ShieldCheck, X, XCircle } from "lucide-react"
+import {
+  CalendarDays,
+  Eye,
+  History,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SearchX,
+  ShieldCheck,
+  X,
+  XCircle,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import {
   Pagination,
   PaginationContent,
@@ -31,9 +53,11 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { authHeaders, phoneLabel, readApiError } from "@/lib/pre-arrival/client"
+import { formatDateTimeWib } from "@/lib/pre-arrival/format"
 import {
   TASK_STATUS_BADGE,
   TASK_STATUS_LABEL,
+  type PreArrivalTaskEvent,
   type PreArrivalTaskRow,
   type PreArrivalTaskStatus,
   type PreArrivalTaskSummary,
@@ -65,6 +89,18 @@ const FILTERS: { value: Filter; label: string }[] = [
 ]
 
 const PAGE_SIZES = [10, 20, 50]
+const REOPENABLE_STATUSES = new Set<PreArrivalTaskStatus>(["selesai", "gagal", "dibatalkan"])
+
+/**
+ * Status tujuan saat task dibuka kembali, diturunkan dari bukti yang masih
+ * tersimpan: bukti ada → terkirim, WA pernah dibuka → wa_dibuka, selain itu
+ * kembali ke belum. Status tidak boleh loncat melewati bukti.
+ */
+function reopenTargetStatus(task: PreArrivalTaskRow): PreArrivalTaskStatus {
+  if (task.proof_path) return "terkirim"
+  if (task.wa_opened_at) return "wa_dibuka"
+  return "belum"
+}
 
 function SummaryCell({
   label,
@@ -101,6 +137,12 @@ export function MonitorPanel({
   const [query, setQuery] = useState("")
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
+  const [reopenTask, setReopenTask] = useState<PreArrivalTaskRow | null>(null)
+  const [reopenReason, setReopenReason] = useState("")
+  const [reopening, setReopening] = useState(false)
+  const [historyTask, setHistoryTask] = useState<PreArrivalTaskRow | null>(null)
+  const [historyEvents, setHistoryEvents] = useState<PreArrivalTaskEvent[] | null>(null)
+  const [historyError, setHistoryError] = useState<string | null>(null)
 
   // Reset ke halaman 1 setiap kriteria berubah agar tidak nyangkut di halaman kosong.
   useEffect(() => {
@@ -211,6 +253,76 @@ export function MonitorPanel({
       toast.error(viewError instanceof Error ? viewError.message : "Gagal membuka bukti.")
     } finally {
       setBusyId(null)
+    }
+  }
+
+  function openReopen(task: PreArrivalTaskRow) {
+    setReopenTask(task)
+    setReopenReason("")
+  }
+
+  async function submitReopen() {
+    if (!reopenTask) return
+    const reason = reopenReason.trim()
+    if (reason.length < 5) return
+
+    setReopening(true)
+    try {
+      const response = await fetch(`/api/pre-arrival/tasks/${reopenTask.id}`, {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify({ action: "reopen", reason }),
+      })
+      if (!response.ok) {
+        toast.error(await readApiError(response, "Gagal membuka kembali task."))
+        return
+      }
+      const json = (await response.json().catch(() => null)) as {
+        to_status?: PreArrivalTaskStatus
+      } | null
+      toast.success(
+        json?.to_status
+          ? `Task dibuka kembali ke status “${TASK_STATUS_LABEL[json.to_status]}”.`
+          : "Task dibuka kembali.",
+      )
+      setReopenTask(null)
+      setReopenReason("")
+      onRefresh()
+    } catch {
+      toast.error("Tidak bisa menghubungi server.")
+    } finally {
+      setReopening(false)
+    }
+  }
+
+  async function openHistory(task: PreArrivalTaskRow) {
+    setHistoryTask(task)
+    setHistoryEvents(null)
+    setHistoryError(null)
+    try {
+      const response = await fetch(`/api/pre-arrival/tasks/${task.id}`, {
+        headers: authHeaders(token),
+        cache: "no-store",
+      })
+      const json = (await response.json().catch(() => null)) as {
+        events?: PreArrivalTaskEvent[]
+        historyReady?: boolean
+        error?: string
+      } | null
+      if (!response.ok) throw new Error(json?.error ?? "Gagal memuat riwayat.")
+      if (json?.historyReady === false) {
+        setHistoryEvents([])
+        setHistoryError(
+          "Riwayat koreksi belum aktif. Jalankan ulang supabase/sql/pre_arrival.sql.",
+        )
+        return
+      }
+      setHistoryEvents(json?.events ?? [])
+    } catch (historyFailure) {
+      setHistoryEvents([])
+      setHistoryError(
+        historyFailure instanceof Error ? historyFailure.message : "Gagal memuat riwayat.",
+      )
     }
   }
 
@@ -465,7 +577,7 @@ export function MonitorPanel({
                         </TableCell>
 
                         <TableCell className="px-3 py-2">
-                          <div className="flex items-center justify-end gap-1">
+                          <div className="flex flex-wrap items-center justify-end gap-1">
                             {task.name_status === "beda" && task.status !== "dibatalkan" && (
                               <Button
                                 type="button"
@@ -477,6 +589,29 @@ export function MonitorPanel({
                               >
                                 <ShieldCheck className="h-3.5 w-3.5" /> Gunakan master
                               </Button>
+                            )}
+                            {REOPENABLE_STATUSES.has(task.status) && (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 gap-1 px-2 text-xs"
+                                  disabled={busyId === task.id}
+                                  onClick={() => openReopen(task)}
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" /> Buka kembali
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+                                  onClick={() => void openHistory(task)}
+                                >
+                                  <History className="h-3.5 w-3.5" /> Riwayat
+                                </Button>
+                              </>
                             )}
                             {task.status !== "selesai" && task.status !== "dibatalkan" && (
                               <Button
@@ -532,6 +667,142 @@ export function MonitorPanel({
           </>
         )}
       </div>
+
+      <Dialog
+        open={reopenTask !== null}
+        onOpenChange={(open) => {
+          if (!open && !reopening) setReopenTask(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base">Buka kembali task</DialogTitle>
+            <DialogDescription className="text-xs">
+              {reopenTask
+                ? `${reopenTask.customer_name} · ${reopenTask.nopol} · FO ${reopenTask.freight_order}`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          {reopenTask && (
+            <div className="space-y-3">
+              <div className="rounded-md border bg-muted/40 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={TASK_STATUS_BADGE[reopenTask.status]}>
+                    {TASK_STATUS_LABEL[reopenTask.status]}
+                  </Badge>
+                  <span className="text-[11px] text-muted-foreground">menjadi</span>
+                  <Badge variant={TASK_STATUS_BADGE[reopenTargetStatus(reopenTask)]}>
+                    {TASK_STATUS_LABEL[reopenTargetStatus(reopenTask)]}
+                  </Badge>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                  {reopenTask.proof_path
+                    ? "Bukti masih tersimpan, jadi driver hanya perlu menandai selesai ulang."
+                    : reopenTask.wa_opened_at
+                      ? "WA sudah pernah dibuka; driver melanjutkan dari upload bukti."
+                      : "Belum ada WA atau bukti, jadi driver mengulang dari langkah pertama."}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="reopen-reason" className="text-xs">
+                  Alasan koreksi <span className="text-destructive">*</span>
+                </Label>
+                <Textarea
+                  id="reopen-reason"
+                  value={reopenReason}
+                  onChange={(event) => setReopenReason(event.target.value)}
+                  rows={3}
+                  maxLength={500}
+                  placeholder="Contoh: driver salah ketuk selesai, toko belum dikunjungi."
+                  className="text-sm"
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Minimal 5 karakter. Tersimpan di riwayat beserta status lama dan baru.
+                </p>
+              </div>
+
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button type="button" variant="outline" disabled={reopening}>
+                    Batal
+                  </Button>
+                </DialogClose>
+                <Button
+                  type="button"
+                  onClick={() => void submitReopen()}
+                  disabled={reopening || reopenReason.trim().length < 5}
+                >
+                  {reopening ? "Menyimpan…" : "Buka kembali"}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={historyTask !== null}
+        onOpenChange={(open) => {
+          if (!open) setHistoryTask(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base">Riwayat koreksi</DialogTitle>
+            <DialogDescription className="text-xs">
+              {historyTask
+                ? `${historyTask.customer_name} · ${historyTask.nopol} · FO ${historyTask.freight_order}`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          {historyEvents === null ? (
+            <div className="space-y-2">
+              <Skeleton className="h-16 w-full" />
+              <Skeleton className="h-16 w-full" />
+            </div>
+          ) : historyError ? (
+            <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed text-amber-700 dark:text-amber-400">
+              {historyError}
+            </p>
+          ) : historyEvents.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              Belum ada koreksi status untuk task ini.
+            </p>
+          ) : (
+            <ol className="max-h-80 space-y-2 overflow-y-auto pr-1">
+              {historyEvents.map((event) => (
+                <li key={event.id} className="rounded-md border bg-muted/30 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge
+                      variant={TASK_STATUS_BADGE[event.from_status]}
+                      className="h-5 px-1.5 text-[10px]"
+                    >
+                      {TASK_STATUS_LABEL[event.from_status]}
+                    </Badge>
+                    <span className="text-[11px] text-muted-foreground">→</span>
+                    <Badge
+                      variant={TASK_STATUS_BADGE[event.to_status]}
+                      className="h-5 px-1.5 text-[10px]"
+                    >
+                      {TASK_STATUS_LABEL[event.to_status]}
+                    </Badge>
+                    <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+                      {formatDateTimeWib(event.created_at)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed">{event.reason}</p>
+                  <p className="mt-0.5 text-[10px] text-muted-foreground">
+                    {event.actor_email ?? "admin"}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

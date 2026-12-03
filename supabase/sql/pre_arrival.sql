@@ -209,8 +209,102 @@ comment on function public.import_pre_arrival_tasks(jsonb) is
 revoke all on function public.import_pre_arrival_tasks(jsonb) from public, anon, authenticated;
 grant execute on function public.import_pre_arrival_tasks(jsonb) to service_role;
 
+-- ── Jejak audit koreksi status ───────────────────────────────
+--  Append-only: satu baris per koreksi admin, menyimpan status lama dan
+--  baru beserta alasan wajib. Jangan pernah update/delete baris di sini.
+
+create table if not exists public.pre_arrival_task_events (
+  id           uuid primary key default gen_random_uuid(),
+  task_id      uuid not null references public.pre_arrival_tasks (id) on delete cascade,
+  action       text not null check (action in ('reopen')),
+  from_status  text not null,
+  to_status    text not null,
+  reason       text not null,
+  actor_id     uuid,
+  actor_email  text,
+  created_at   timestamptz not null default now()
+);
+
+comment on table public.pre_arrival_task_events is
+  'Riwayat koreksi status task Pre Arrival oleh admin (status lama → baru + alasan).';
+
+create index if not exists pre_arrival_task_events_task_idx
+  on public.pre_arrival_task_events (task_id, created_at desc);
+
+alter table public.pre_arrival_task_events enable row level security;
+revoke all on public.pre_arrival_task_events from anon, authenticated;
+grant all on public.pre_arrival_task_events to service_role;
+
+--  Koreksi status dalam satu transaksi: update task + catat audit.
+--  Status tujuan diturunkan dari bukti yang masih tersimpan, bukan dari
+--  input admin, supaya task tidak bisa "loncat" ke selesai tanpa bukti.
+create or replace function public.reopen_pre_arrival_task(
+  p_task_id     uuid,
+  p_reason      text,
+  p_actor_id    uuid,
+  p_actor_email text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_task record;
+  v_new  text;
+begin
+  select * into v_task
+    from public.pre_arrival_tasks
+   where id = p_task_id
+   for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'not_found');
+  end if;
+
+  if v_task.status not in ('selesai', 'gagal', 'dibatalkan') then
+    return jsonb_build_object('ok', false, 'code', 'not_reopenable', 'status', v_task.status);
+  end if;
+
+  if coalesce(trim(p_reason), '') = '' then
+    return jsonb_build_object('ok', false, 'code', 'reason_required');
+  end if;
+
+  v_new := case
+    when v_task.proof_path is not null then 'terkirim'
+    when v_task.wa_opened_at is not null then 'wa_dibuka'
+    else 'belum'
+  end;
+
+  update public.pre_arrival_tasks
+     set status        = v_new,
+         completed_at  = null,
+         failure_reason = null,
+         failure_note   = null,
+         updated_at    = now()
+   where id = p_task_id;
+
+  insert into public.pre_arrival_task_events
+    (task_id, action, from_status, to_status, reason, actor_id, actor_email)
+  values
+    (p_task_id, 'reopen', v_task.status, v_new, trim(p_reason), p_actor_id,
+     nullif(trim(p_actor_email), ''));
+
+  return jsonb_build_object('ok', true, 'from_status', v_task.status, 'to_status', v_new);
+end;
+$$;
+
+comment on function public.reopen_pre_arrival_task(uuid, text, uuid, text) is
+  'Buka kembali task selesai/gagal/dibatalkan, dengan alasan wajib dan catatan audit.';
+
+revoke all on function public.reopen_pre_arrival_task(uuid, text, uuid, text)
+  from public, anon, authenticated;
+grant execute on function public.reopen_pre_arrival_task(uuid, text, uuid, text)
+  to service_role;
+
 -- ── Verifikasi ───────────────────────────────────────────────
 --  select count(*) from public.pre_arrival_tasks;
 --  select nopol, nama, active from public.driver_profiles order by nopol;
+--  select * from public.pre_arrival_task_events order by created_at desc limit 10;
 --  anon harus ditolak:
 --  curl "$SUPABASE_URL/rest/v1/pre_arrival_tasks?select=id" -H "apikey: <anon>"
