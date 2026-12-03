@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
-import { ShieldAlert } from "lucide-react"
+import { FileSpreadsheet, ListChecks, ShieldAlert, Users } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -193,10 +193,16 @@ export function PreArrivalAdmin() {
             )}
 
             <Tabs value={tab} onValueChange={(value) => setTab(value as TabKey)}>
-              <TabsList className="w-full sm:w-fit">
-                <TabsTrigger value="import">Import CSV</TabsTrigger>
-                <TabsTrigger value="monitor">Monitor</TabsTrigger>
-                <TabsTrigger value="drivers">Driver</TabsTrigger>
+              <TabsList className="h-9 w-full sm:w-fit">
+                <TabsTrigger value="import" className="gap-1.5 px-3 text-xs sm:text-sm">
+                  <FileSpreadsheet className="h-3.5 w-3.5" /> Import CSV
+                </TabsTrigger>
+                <TabsTrigger value="monitor" className="gap-1.5 px-3 text-xs sm:text-sm">
+                  <ListChecks className="h-3.5 w-3.5" /> Monitor
+                </TabsTrigger>
+                <TabsTrigger value="drivers" className="gap-1.5 px-3 text-xs sm:text-sm">
+                  <Users className="h-3.5 w-3.5" /> Driver
+                </TabsTrigger>
               </TabsList>
 
               <TabsContent value="import" className="mt-3">

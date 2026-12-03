@@ -1,13 +1,26 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { ChevronLeft, ChevronRight, Eye, RefreshCw, Search, ShieldCheck, XCircle } from "lucide-react"
+import { Fragment, useEffect, useMemo, useState } from "react"
+import { CalendarDays, Eye, RefreshCw, Search, SearchX, ShieldCheck, X, XCircle } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationNext,
+  PaginationPrevious,
+} from "@/components/ui/pagination"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -18,7 +31,6 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { authHeaders, phoneLabel, readApiError } from "@/lib/pre-arrival/client"
-import { formatDateShort } from "@/lib/pre-arrival/format"
 import {
   TASK_STATUS_BADGE,
   TASK_STATUS_LABEL,
@@ -52,11 +64,24 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "dibatalkan", label: TASK_STATUS_LABEL.dibatalkan },
 ]
 
-function Metric({ label, value, tone }: { label: string; value: number; tone?: string }) {
+const PAGE_SIZES = [10, 20, 50]
+
+function SummaryCell({
+  label,
+  value,
+  dot,
+}: {
+  label: string
+  value: number
+  dot?: string
+}) {
   return (
-    <div className={cn("rounded-lg border bg-card px-3 py-2", tone)}>
-      <p className="text-base font-semibold tabular-nums">{value}</p>
-      <p className="text-[10px] text-muted-foreground">{label}</p>
+    <div className="bg-card px-3 py-2.5 sm:px-4">
+      <p className="flex items-center gap-1.5 text-[11px] leading-none text-muted-foreground">
+        {dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />}
+        {label}
+      </p>
+      <p className="mt-1.5 text-lg font-semibold leading-none tabular-nums">{value}</p>
     </div>
   )
 }
@@ -107,6 +132,18 @@ export function MonitorPanel({
     })
   }, [filter, query, tasks])
 
+  // Jumlah toko per driver untuk baris pemisah grup (dihitung dari hasil filter).
+  const perDriver = useMemo(() => {
+    const map = new Map<string, { total: number; selesai: number }>()
+    for (const task of filtered) {
+      const entry = map.get(task.nopol) ?? { total: 0, selesai: 0 }
+      entry.total += 1
+      if (task.status === "selesai") entry.selesai += 1
+      map.set(task.nopol, entry)
+    }
+    return map
+  }, [filtered])
+
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const safePage = Math.min(page, totalPages)
   const paged = useMemo(
@@ -115,6 +152,7 @@ export function MonitorPanel({
   )
   const rangeStart = filtered.length === 0 ? 0 : (safePage - 1) * pageSize + 1
   const rangeEnd = Math.min(safePage * pageSize, filtered.length)
+  const isFiltered = filter !== "all" || query.trim() !== ""
 
   async function runAction(task: PreArrivalTaskRow, action: "use-master" | "cancel") {
     if (
@@ -140,6 +178,8 @@ export function MonitorPanel({
           : "Task dibatalkan.",
       )
       onRefresh()
+    } catch {
+      toast.error("Tidak bisa menghubungi server.")
     } finally {
       setBusyId(null)
     }
@@ -174,245 +214,324 @@ export function MonitorPanel({
     }
   }
 
+  function resetFilters() {
+    setQuery("")
+    setFilter("all")
+  }
+
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <Metric label="Total task" value={summary.total} />
-        <Metric label="Terkirim (bukti)" value={summary.terkirim} tone="border-sky-500/30 bg-sky-500/5" />
-        <Metric label="Selesai" value={summary.selesai} tone="border-emerald-500/30 bg-emerald-500/5" />
-        <Metric label="Gagal" value={summary.gagal} tone="border-destructive/30 bg-destructive/5" />
-        <Metric
-          label="Perlu verifikasi"
-          value={summary.perlu_verifikasi}
-          tone="border-amber-500/30 bg-amber-500/5"
-        />
+      <div className="overflow-hidden rounded-xl border border-border/70 bg-border/60">
+        {/* Satu strip ringkas; pemisah dibuat gap 1px, bukan border per sel. */}
+        <div className="grid grid-cols-2 gap-px sm:grid-cols-3 lg:grid-cols-6">
+          <SummaryCell label="Total task" value={summary.total} />
+          <SummaryCell label="Belum dikabari" value={summary.belum} />
+          <SummaryCell label="Bukti masuk" value={summary.terkirim} dot="bg-sky-500" />
+          <SummaryCell label="Selesai" value={summary.selesai} dot="bg-emerald-500" />
+          <SummaryCell label="Gagal" value={summary.gagal} dot="bg-destructive" />
+          <SummaryCell
+            label="Perlu verifikasi"
+            value={summary.perlu_verifikasi}
+            dot="bg-amber-500"
+          />
+        </div>
       </div>
 
-      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-2">
-          <Input
-            type="date"
-            value={date}
-            onChange={(event) => onDateChange(event.target.value)}
-            className="h-9 w-40"
-            aria-label="Tanggal monitor"
-          />
-          <span className="text-xs text-muted-foreground">{formatDateShort(date)}</span>
+      {error && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          <span>{error}</span>
+          <Button type="button" size="sm" variant="outline" className="h-7" onClick={onRefresh}>
+            Coba lagi
+          </Button>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Cari toko / nopol / FO / DO…"
-              aria-label="Cari baris monitor"
-              className="h-9 w-full pl-8 sm:w-64"
-            />
+      )}
+
+      <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
+        {/* Toolbar menyatu dengan tabel: satu permukaan, bukan tumpukan kartu. */}
+        <div className="flex flex-col gap-3 border-b border-border/60 p-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <label className="flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-2 text-xs text-muted-foreground focus-within:ring-2 focus-within:ring-ring/30">
+              <CalendarDays className="h-3.5 w-3.5" aria-hidden />
+              <input
+                type="date"
+                value={date}
+                onChange={(event) => onDateChange(event.target.value)}
+                aria-label="Tanggal monitor"
+                className="w-[7.6rem] bg-transparent text-xs text-foreground outline-none"
+              />
+            </label>
+            <div className="relative w-full sm:w-72">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Cari toko, nopol, FO, DO, driver…"
+                aria-label="Cari baris monitor"
+                className="h-8 pr-8 pl-8 text-xs"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Hapus pencarian"
+                  className="absolute top-1/2 right-1.5 grid h-5 w-5 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
+
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={filter}
-              onChange={(event) => setFilter(event.target.value as Filter)}
-              className="h-9 rounded-md border bg-background px-2 text-sm"
-              aria-label="Filter status"
-            >
-              {FILTERS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <select
+            <Select value={filter} onValueChange={(value) => setFilter(value as Filter)}>
+              <SelectTrigger className="h-8 w-[11.5rem] cursor-pointer text-xs" aria-label="Filter status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {FILTERS.map((option) => (
+                  <SelectItem key={option.value} value={option.value} className="text-xs">
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
               value={String(pageSize)}
-              onChange={(event) => setPageSize(Number(event.target.value) || 20)}
-              className="h-9 rounded-md border bg-background px-2 text-sm"
-              aria-label="Baris per halaman"
+              onValueChange={(value) => setPageSize(Number(value) || 20)}
             >
-              {[10, 20, 50].map((size) => (
-                <option key={size} value={size}>
-                  {size}/hal
-                </option>
-              ))}
-            </select>
-            <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={onRefresh}>
-              <RefreshCw className="h-4 w-4" /> Muat ulang
+              <SelectTrigger className="h-8 w-[6.5rem] cursor-pointer text-xs" aria-label="Baris per halaman">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZES.map((size) => (
+                  <SelectItem key={size} value={String(size)} className="text-xs">
+                    {size} baris
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 text-xs"
+              onClick={onRefresh}
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Muat ulang
             </Button>
           </div>
         </div>
-      </div>
-      {!loading && filtered.length > 0 && (
-        <p className="text-xs text-muted-foreground" role="status">
-          Menampilkan {rangeStart}–{rangeEnd} dari {filtered.length} baris
-          {query.trim() ? ` untuk “${query.trim()}”` : ""} · hal {safePage}/{totalPages}
-        </p>
-      )}
 
-      {error && <p className="text-xs text-destructive">{error}</p>}
-
-      {loading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-        </div>
-      ) : filtered.length === 0 ? (
-        <Card>
-          <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            {query.trim()
-              ? `Tidak ada baris cocok untuk “${query.trim()}”.`
-              : "Tidak ada task pada filter ini."}
-          </CardContent>
-        </Card>
-      ) : (
-        <Card className="overflow-hidden p-0">
-          <div className="overflow-x-auto">
+        {loading ? (
+          <div className="space-y-2 p-3">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-4 py-12 text-center">
+            <span className="grid h-9 w-9 place-items-center rounded-full bg-muted text-muted-foreground">
+              <SearchX className="h-4 w-4" />
+            </span>
+            <p className="text-sm font-medium">
+              {query.trim() ? "Tidak ada toko yang cocok" : "Belum ada task di filter ini"}
+            </p>
+            <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+              {query.trim()
+                ? `Kata kunci “${query.trim()}” tidak menemukan baris pada tanggal ini.`
+                : "Ganti filter status atau pilih tanggal lain."}
+            </p>
+            {isFiltered && (
+              <Button type="button" size="sm" variant="outline" className="mt-1" onClick={resetFilters}>
+                Reset filter
+              </Button>
+            )}
+          </div>
+        ) : (
+          <>
             <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Nopol / Driver</TableHead>
-                  <TableHead>Toko</TableHead>
-                  <TableHead>FO / DO</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>WA</TableHead>
-                  <TableHead>Bukti</TableHead>
-                  <TableHead>Aksi</TableHead>
+              <TableHeader className="bg-muted/30">
+                <TableRow className="border-b-border/60 hover:bg-transparent">
+                  <TableHead className="h-9 px-3 text-xs">Toko</TableHead>
+                  <TableHead className="h-9 px-3 text-xs">FO / DO</TableHead>
+                  <TableHead className="h-9 px-3 text-xs">Status</TableHead>
+                  <TableHead className="h-9 px-3 text-xs">WhatsApp</TableHead>
+                  <TableHead className="h-9 px-3 text-xs">Bukti</TableHead>
+                  <TableHead className="h-9 px-3 text-right text-xs">Aksi</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {paged.map((task) => (
-                  <TableRow
-                    key={task.id}
-                    className={cn(
-                      task.name_status === "beda" && "bg-amber-500/5",
-                      task.status === "dibatalkan" && "opacity-60",
-                    )}
-                  >
-                    <TableCell>
-                      <p className="font-mono text-xs font-medium">{task.nopol}</p>
-                      <p className="text-[11px] text-muted-foreground">{task.driver_name || "—"}</p>
-                    </TableCell>
-                    <TableCell>
-                      <p className="text-xs font-medium">{task.customer_name}</p>
-                      {task.name_status === "beda" && (
-                        <p className="text-[10px] text-amber-600 dark:text-amber-400">
-                          Master: {task.customer_name_master}
-                        </p>
+                {paged.map((task, index) => {
+                  const prev = index > 0 ? paged[index - 1]?.nopol : undefined
+                  const isNewDriver = prev !== task.nopol
+                  const group = perDriver.get(task.nopol)
+                  return (
+                    <Fragment key={task.id}>
+                      {isNewDriver && (
+                        // Nopol & driver cukup sekali per grup, bukan diulang tiap baris.
+                        <TableRow className="hover:bg-transparent">
+                          <TableCell colSpan={6} className="border-b-border/60 bg-muted/20 px-3 py-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span className="font-mono text-[11px] font-semibold tracking-wide">
+                                {task.nopol}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {task.driver_name || "Tanpa driver"}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground/70">
+                                {group?.total ?? 0} toko
+                                {group && group.selesai > 0 ? ` · ${group.selesai} selesai` : ""}
+                              </span>
+                            </div>
+                          </TableCell>
+                        </TableRow>
                       )}
-                      <p className="text-[10px] text-muted-foreground">ID {task.customer_id}</p>
-                    </TableCell>
-                    <TableCell>
-                      <p className="text-xs">FO {task.freight_order}</p>
-                      {task.no_delivery.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {task.no_delivery.map((delivery) => (
-                            <Badge key={delivery} variant="outline" className="font-mono text-[10px]">
-                              {delivery}
-                            </Badge>
-                          ))}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={TASK_STATUS_BADGE[task.status]}>
-                        {TASK_STATUS_LABEL[task.status]}
-                      </Badge>
-                      {task.name_status === "beda" && (
-                        <Badge variant="warning" className="mt-1">
-                          Perlu verifikasi
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <p className="text-xs">{phoneLabel(task.phone)}</p>
-                      {task.phone_status !== "ok" && (
-                        <Badge variant="destructive" className="mt-1">
-                          Invalid
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {task.proof_path ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="gap-1.5"
-                          disabled={busyId === task.id}
-                          onClick={() => void viewProof(task)}
-                        >
-                          <Eye className="h-4 w-4" /> Lihat
-                        </Button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        {task.name_status === "beda" && task.status !== "dibatalkan" && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="gap-1"
-                            disabled={busyId === task.id}
-                            onClick={() => void runAction(task, "use-master")}
-                          >
-                            <ShieldCheck className="h-3.5 w-3.5" /> Gunakan master
-                          </Button>
+
+                      <TableRow
+                        className={cn(
+                          "border-b-border/60",
+                          task.name_status === "beda" && "bg-amber-500/[0.04] hover:bg-amber-500/[0.07]",
+                          task.status === "dibatalkan" && "opacity-60",
                         )}
-                        {task.status !== "selesai" && task.status !== "dibatalkan" && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="gap-1 text-destructive"
-                            disabled={busyId === task.id}
-                            onClick={() => void runAction(task, "cancel")}
-                          >
-                            <XCircle className="h-3.5 w-3.5" /> Batalkan
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                      >
+                        <TableCell className="px-3 py-2">
+                          <p className="text-xs font-medium leading-tight">{task.customer_name}</p>
+                          <p className="mt-0.5 text-[11px] leading-tight text-muted-foreground">
+                            ID {task.customer_id}
+                            {task.name_status === "beda" && (
+                              <>
+                                {" · master: "}
+                                <span className="text-amber-700 dark:text-amber-400">
+                                  {task.customer_name_master}
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </TableCell>
+
+                        <TableCell className="px-3 py-2">
+                          <p className="font-mono text-[11px] leading-tight text-muted-foreground">
+                            FO {task.freight_order}
+                          </p>
+                          {task.no_delivery.length > 0 && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {task.no_delivery.slice(0, 2).map((delivery) => (
+                                <span
+                                  key={delivery}
+                                  className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                                >
+                                  {delivery}
+                                </span>
+                              ))}
+                              {task.no_delivery.length > 2 && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  +{task.no_delivery.length - 2}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="px-3 py-2">
+                          <Badge variant={TASK_STATUS_BADGE[task.status]}>
+                            {TASK_STATUS_LABEL[task.status]}
+                          </Badge>
+                        </TableCell>
+
+                        <TableCell className="px-3 py-2">
+                          <p className="text-[11px] tabular-nums">{phoneLabel(task.phone)}</p>
+                          {task.phone_status !== "ok" && (
+                            <p className="mt-0.5 text-[10px] font-medium text-destructive">
+                              Nomor tidak valid
+                            </p>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="px-3 py-2">
+                          {task.proof_path ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 gap-1 px-2 text-xs"
+                              disabled={busyId === task.id}
+                              onClick={() => void viewProof(task)}
+                            >
+                              <Eye className="h-3.5 w-3.5" /> Lihat
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="px-3 py-2">
+                          <div className="flex items-center justify-end gap-1">
+                            {task.name_status === "beda" && task.status !== "dibatalkan" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 gap-1 px-2 text-xs"
+                                disabled={busyId === task.id}
+                                onClick={() => void runAction(task, "use-master")}
+                              >
+                                <ShieldCheck className="h-3.5 w-3.5" /> Gunakan master
+                              </Button>
+                            )}
+                            {task.status !== "selesai" && task.status !== "dibatalkan" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
+                                disabled={busyId === task.id}
+                                onClick={() => void runAction(task, "cancel")}
+                              >
+                                <XCircle className="h-3.5 w-3.5" /> Batalkan
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    </Fragment>
+                  )
+                })}
               </TableBody>
             </Table>
-          </div>
-          <div className="flex flex-col gap-2 border-t px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-muted-foreground">
-              {rangeStart}–{rangeEnd} dari {filtered.length}
-            </p>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="gap-1"
-                disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                aria-label="Halaman sebelumnya"
-              >
-                <ChevronLeft className="h-4 w-4" /> Prev
-              </Button>
-              <span className="min-w-16 text-center text-xs tabular-nums">
-                {safePage}/{totalPages}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="gap-1"
-                disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                aria-label="Halaman berikutnya"
-              >
-                Next <ChevronRight className="h-4 w-4" />
-              </Button>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-muted/20 px-3 py-2">
+              <p className="text-[11px] tabular-nums text-muted-foreground">
+                Menampilkan{" "}
+                <span className="font-medium text-foreground">
+                  {rangeStart}–{rangeEnd}
+                </span>{" "}
+                dari {filtered.length} toko
+                {query.trim() ? ` · “${query.trim()}”` : ""}
+                {totalPages > 1 ? ` · halaman ${safePage} dari ${totalPages}` : ""}
+              </p>
+              <Pagination className="mx-0 w-auto justify-end">
+                <PaginationContent>
+                  <PaginationItem>
+                    <PaginationPrevious
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((current) => Math.max(1, current - 1))}
+                    />
+                  </PaginationItem>
+                  <PaginationItem className="px-1 text-xs tabular-nums text-muted-foreground">
+                    {safePage} / {totalPages}
+                  </PaginationItem>
+                  <PaginationItem>
+                    <PaginationNext
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                    />
+                  </PaginationItem>
+                </PaginationContent>
+              </Pagination>
             </div>
-          </div>
-        </Card>
-      )}
+          </>
+        )}
+      </div>
     </div>
   )
 }
