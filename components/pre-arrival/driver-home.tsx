@@ -7,11 +7,14 @@ import {
   CalendarDays,
   Camera,
   Check,
+  ChevronDown,
   LogOut,
   MapPin,
   MessageCircle,
+  Search,
   Send,
   Store,
+  X,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -130,6 +133,10 @@ export function DriverHome() {
   const [failTaskId, setFailTaskId] = useState<string | null>(null)
   const [failReason, setFailReason] = useState<PreArrivalFailureReason>("toko_tutup")
   const [failNote, setFailNote] = useState("")
+  const [query, setQuery] = useState("")
+  // Kartu yang sedang dibuka. Default: toko pertama yang belum selesai,
+  // supaya driver langsung melihat aksi berikutnya tanpa membuka apa pun.
+  const [expandedId, setExpandedId] = useState<string | null>(null)
 
   const loadTasks = useCallback(
     async (showLoading = true) => {
@@ -179,6 +186,40 @@ export function DriverHome() {
         .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
     [tasks],
   )
+
+  const filteredOpen = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return openTasks
+    return openTasks.filter((task) =>
+      [task.customer_name, task.freight_order, task.no_delivery.join(" ")]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    )
+  }, [openTasks, query])
+
+  const filteredDone = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return doneTasks
+    return doneTasks.filter((task) =>
+      [task.customer_name, task.freight_order, task.no_delivery.join(" ")]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    )
+  }, [doneTasks, query])
+
+  // Jaga agar kartu aktif tetap yang terbuka saat daftar berubah (mis. setelah
+  // upload bukti, toko itu pindah ke bagian bawah dan toko berikutnya terbuka).
+  useEffect(() => {
+    setExpandedId((current) => {
+      if (current && openTasks.some((task) => task.id === current)) return current
+      return openTasks[0]?.id ?? null
+    })
+  }, [openTasks])
+
+  // Hasil pencarian tunggal langsung dibuka agar tidak perlu ketuk dua kali.
+  const autoExpandId = query.trim() && filteredOpen.length === 1 ? filteredOpen[0].id : null
 
   const counts = useMemo(() => {
     let done = 0
@@ -490,43 +531,94 @@ export function DriverHome() {
                     Belum selesai
                   </h2>
                   <p className="text-xs tabular-nums text-muted-foreground">
-                    {counts.open} toko lagi
+                    {query.trim() ? `${filteredOpen.length} hasil` : `${counts.open} toko lagi`}
                   </p>
                 </div>
 
-                <ul className="space-y-2.5">
-                  {openTasks.map((task, index) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      order={stepNumber(task, index)}
-                      isNext={index === 0}
-                      busy={busyId === task.id}
-                      uploading={uploadingId === task.id}
-                      failOpen={failTaskId === task.id}
-                      failReason={failReason}
-                      failNote={failNote}
-                      onWa={() => void handleWa(task)}
-                      onUpload={(file) => void handleUpload(task, file)}
-                      onComplete={() => void handleComplete(task)}
-                      onOpenFail={() => openFail(task)}
-                      onCancelFail={() => setFailTaskId(null)}
-                      onFailReason={setFailReason}
-                      onFailNote={setFailNote}
-                      onSubmitFail={() => void submitFail()}
+                {/* Bawa >6 toko sehari: pencarian jauh lebih cepat dari menggeser daftar. */}
+                {tasks.length > 6 && (
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder="Cari nama toko, FO, atau DO…"
+                      aria-label="Cari toko hari ini"
+                      inputMode="search"
+                      autoCorrect="off"
+                      className="h-10 pr-9 pl-9 text-sm"
                     />
-                  ))}
-                </ul>
+                    {query && (
+                      <button
+                        type="button"
+                        onClick={() => setQuery("")}
+                        aria-label="Hapus pencarian"
+                        className="absolute top-1/2 right-2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {filteredOpen.length === 0 && filteredDone.length === 0 ? (
+                  <div className="rounded-xl border bg-card px-4 py-8 text-center">
+                    <p className="text-sm font-medium">Tidak ada toko yang cocok</p>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Coba kata kunci lain, atau lihat lagi semua toko hari ini.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-3 h-9"
+                      onClick={() => setQuery("")}
+                    >
+                      Hapus pencarian
+                    </Button>
+                  </div>
+                ) : (
+                  <ul className="space-y-2">
+                    {filteredOpen.map((task) => {
+                      const index = openTasks.findIndex((item) => item.id === task.id)
+                      return (
+                        <TaskCard
+                          key={task.id}
+                          task={task}
+                          order={stepNumber(task, index < 0 ? 0 : index)}
+                          isNext={index === 0}
+                          expanded={expandedId === task.id || autoExpandId === task.id}
+                          onToggle={() =>
+                            setExpandedId((current) => (current === task.id ? null : task.id))
+                          }
+                          busy={busyId === task.id}
+                          uploading={uploadingId === task.id}
+                          failOpen={failTaskId === task.id}
+                          failReason={failReason}
+                          failNote={failNote}
+                          onWa={() => void handleWa(task)}
+                          onUpload={(file) => void handleUpload(task, file)}
+                          onComplete={() => void handleComplete(task)}
+                          onOpenFail={() => openFail(task)}
+                          onCancelFail={() => setFailTaskId(null)}
+                          onFailReason={setFailReason}
+                          onFailNote={setFailNote}
+                          onSubmitFail={() => void submitFail()}
+                        />
+                      )
+                    })}
+                  </ul>
+                )}
               </section>
             )}
 
-            {doneTasks.length > 0 && (
+            {filteredDone.length > 0 && (
               <section className="space-y-2" aria-label="Toko yang sudah diproses">
                 <h2 className="px-0.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  Sudah diproses · {doneTasks.length}
+                  Sudah diproses · {filteredDone.length}
                 </h2>
                 <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-                  {doneTasks.map((task, index) => (
+                  {filteredDone.map((task, index) => (
                     <li key={task.id} className="flex items-center gap-2.5 px-3 py-2.5">
                       <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-muted text-[10px] font-semibold tabular-nums text-muted-foreground">
                         {stepNumber(task, index)}
@@ -558,6 +650,8 @@ function TaskCard({
   task,
   order,
   isNext,
+  expanded,
+  onToggle,
   busy,
   uploading,
   failOpen,
@@ -575,6 +669,8 @@ function TaskCard({
   task: DriverTask
   order: number
   isNext: boolean
+  expanded: boolean
+  onToggle: () => void
   busy: boolean
   uploading: boolean
   failOpen: boolean
@@ -618,46 +714,63 @@ function TaskCard({
         isNext && "border-primary/35 ring-1 ring-primary/10",
       )}
     >
-      <div className="p-3.5">
-        <div className="flex items-start gap-2.5">
-          <span
-            className={cn(
-              "mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md text-[11px] font-semibold tabular-nums",
-              isNext ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground",
-            )}
-            aria-label={`Urutan kunjungan ${order}`}
-          >
-            {order}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-sm leading-snug font-semibold">{task.customer_name}</p>
-              <Badge
-                variant={TASK_STATUS_BADGE[task.status]}
-                className="h-5 shrink-0 px-2 text-[10px]"
-              >
-                {TASK_STATUS_LABEL[task.status]}
-              </Badge>
-            </div>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-              FO {task.freight_order}
-              {delivery ? ` · ${delivery}` : ""}
-            </p>
-          </div>
-        </div>
-
-        <p
+      {/* Baris ringkas: ketuk untuk membuka aksi toko ini. */}
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="flex w-full items-start gap-2.5 p-3.5 text-left"
+      >
+        <span
           className={cn(
-            "mt-2.5 text-[11px] leading-relaxed",
-            task.status === "belum" && phoneInvalid
-              ? "text-amber-700 dark:text-amber-400"
-              : "text-muted-foreground",
+            "mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md text-[11px] font-semibold tabular-nums",
+            isNext ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground",
           )}
+          aria-label={`Urutan kunjungan ${order}`}
         >
-          {stepHint}
-        </p>
+          {order}
+        </span>
+        {/* Semua anak tombol berupa phrasing content (span) agar HTML valid. */}
+        <span className="block min-w-0 flex-1">
+          <span className="flex items-start justify-between gap-2">
+            <span className="block text-sm leading-snug font-semibold">
+              {task.customer_name}
+            </span>
+            <Badge
+              variant={TASK_STATUS_BADGE[task.status]}
+              className="h-5 shrink-0 px-2 text-[10px]"
+            >
+              {TASK_STATUS_LABEL[task.status]}
+            </Badge>
+          </span>
+          <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
+            FO {task.freight_order}
+            {delivery ? ` · ${delivery}` : ""}
+          </span>
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className={cn(
+            "mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+            expanded && "rotate-180",
+          )}
+        />
+      </button>
 
-        <div className="mt-2.5 space-y-2">
+      {expanded && (
+        <div className="px-3.5 pb-3.5">
+          <p
+            className={cn(
+              "text-[11px] leading-relaxed",
+              task.status === "belum" && phoneInvalid
+                ? "text-amber-700 dark:text-amber-400"
+                : "text-muted-foreground",
+            )}
+          >
+            {stepHint}
+          </p>
+
+          <div className="mt-2.5 space-y-2">
           {task.status === "belum" && (
             <Button
               type="button"
@@ -806,7 +919,8 @@ function TaskCard({
             </div>
           </div>
         )}
-      </div>
+        </div>
+      )}
     </li>
   )
 }
