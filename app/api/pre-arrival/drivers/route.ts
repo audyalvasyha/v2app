@@ -45,9 +45,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Body harus JSON." }, { status: 400 })
   }
 
-  const id = typeof body.id === "string" ? body.id : null
-  const nopol = normalizePlate(String(body.nopol ?? ""))
-  const nama = String(body.nama ?? "").trim()
+  const id = typeof body.id === "string" && body.id.length <= 100 ? body.id : null
+  const nopol = normalizePlate(String(body.nopol ?? "").slice(0, 64))
+  const nama = String(body.nama ?? "").trim().slice(0, 100)
+  if (nopol.length > 20) {
+    return NextResponse.json({ error: "Nopol terlalu panjang." }, { status: 400 })
+  }
   const resetPin = body.resetPin === true
   const now = new Date().toISOString()
 

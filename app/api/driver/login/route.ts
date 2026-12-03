@@ -39,7 +39,9 @@ export async function POST(request: Request) {
 
   const nopol = loginPlate(body.nopol)
   const pin = String(body.pin ?? "").trim()
-  if (!nopol || !pin) {
+  // PIN dibatasi agar scrypt tidak dipakai untuk CPU-DoS; nopol sudah
+  // dibatasi di loginPlate (maks 20 char ternormalisasi).
+  if (!nopol || !pin || pin.length > 64) {
     return NextResponse.json({ error: "Nopol dan PIN wajib diisi." }, { status: 400 })
   }
 

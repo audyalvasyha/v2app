@@ -54,30 +54,30 @@ export function Header({ theme, themePreference, onToggleTheme, searchTerm, onSe
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   return (
     <header className="sticky top-0 z-20 shrink-0 border-b border-border bg-background/90 backdrop-blur-md">
-      <div className="flex h-16 items-center gap-2 px-3 sm:px-4 lg:px-5">
-        <div className="flex items-center gap-3">
+      <div className="flex h-14 items-center gap-1.5 px-2 sm:h-16 sm:gap-2 sm:px-4 lg:px-5">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
           {onOpenSidebar && (
             <Button
               variant="ghost"
               size="icon"
               onClick={onOpenSidebar}
               aria-label="Menu navigasi"
-              className="h-9 w-9 lg:hidden"
+              className="h-8 w-8 shrink-0 sm:h-9 sm:w-9 lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </Button>
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <Image
               src="/icon.svg"
               alt="Logo Midaa"
               width={32}
               height={32}
-              className="h-8 w-8 rounded-lg"
+              className="h-7 w-7 shrink-0 rounded-lg sm:h-8 sm:w-8"
               priority
             />
-            <div>
-              <h1 className="text-base font-semibold leading-tight tracking-tight">Midaa</h1>
+            <div className="min-w-0">
+              <h1 className="truncate text-[15px] font-semibold leading-tight tracking-tight sm:text-base">Midaa</h1>
               <p className="hidden text-[11px] text-muted-foreground sm:block">Transport Management System</p>
             </div>
           </div>
@@ -85,7 +85,7 @@ export function Header({ theme, themePreference, onToggleTheme, searchTerm, onSe
 
         {/* Search global — bisa dipakai di semua menu, placeholder mengikuti menu aktif.
             Disembunyikan di layar sempit supaya header tidak meluber. */}
-        <div className="flex flex-1 justify-end pr-4">
+        <div className="flex min-w-0 flex-1 justify-end pr-1 sm:pr-4">
           <div className="relative hidden w-full max-w-sm md:block">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -123,18 +123,20 @@ export function Header({ theme, themePreference, onToggleTheme, searchTerm, onSe
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
           <Button
             variant="ghost"
             size="icon"
-            className="h-9 w-9 md:hidden"
+            className="h-8 w-8 sm:h-9 sm:w-9 md:hidden"
             onClick={() => setMobileSearchOpen(true)}
             aria-label="Cari data"
           >
             <Search className="h-4 w-4" />
           </Button>
           {onSelectAlert && <NotificationsBell alerts={alerts} onSelect={onSelectAlert} />}
-          <ThemeToggle theme={theme} preference={themePreference} onToggle={onToggleTheme} />
+          <div className="hidden sm:block">
+            <ThemeToggle theme={theme} preference={themePreference} onToggle={onToggleTheme} />
+          </div>
           <KeyboardShortcutsDialog />
         </div>
       </div>

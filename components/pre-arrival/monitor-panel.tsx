@@ -1,7 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
-import { Eye, RefreshCw, ShieldCheck, XCircle } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { ChevronLeft, ChevronRight, Eye, RefreshCw, Search, ShieldCheck, XCircle } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
@@ -73,16 +73,48 @@ export function MonitorPanel({
 }: MonitorPanelProps) {
   const [filter, setFilter] = useState<Filter>("all")
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
 
-  const filtered = useMemo(
-    () =>
-      tasks.filter((task) => {
-        if (filter === "all") return true
-        if (filter === "review") return task.name_status === "beda"
-        return task.status === filter
-      }),
-    [filter, tasks],
+  // Reset ke halaman 1 setiap kriteria berubah agar tidak nyangkut di halaman kosong.
+  useEffect(() => {
+    setPage(1)
+  }, [filter, query, date, pageSize, tasks.length])
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return tasks.filter((task) => {
+      if (filter === "review") {
+        if (task.name_status !== "beda") return false
+      } else if (filter !== "all" && task.status !== filter) {
+        return false
+      }
+      if (!q) return true
+      const haystack = [
+        task.customer_name,
+        task.customer_name_master,
+        task.customer_id,
+        task.nopol,
+        task.driver_name ?? "",
+        task.freight_order,
+        task.no_delivery.join(" "),
+        task.phone ?? "",
+      ]
+        .join(" ")
+        .toLowerCase()
+      return q.split(/\s+/).every((token) => haystack.includes(token))
+    })
+  }, [filter, query, tasks])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const paged = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize],
   )
+  const rangeStart = filtered.length === 0 ? 0 : (safePage - 1) * pageSize + 1
+  const rangeEnd = Math.min(safePage * pageSize, filtered.length)
 
   async function runAction(task: PreArrivalTaskRow, action: "use-master" | "cancel") {
     if (
@@ -156,7 +188,7 @@ export function MonitorPanel({
         />
       </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-2">
           <Input
             type="date"
@@ -167,24 +199,54 @@ export function MonitorPanel({
           />
           <span className="text-xs text-muted-foreground">{formatDateShort(date)}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={filter}
-            onChange={(event) => setFilter(event.target.value as Filter)}
-            className="h-9 rounded-md border bg-background px-2 text-sm"
-            aria-label="Filter status"
-          >
-            {FILTERS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={onRefresh}>
-            <RefreshCw className="h-4 w-4" /> Muat ulang
-          </Button>
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Cari toko / nopol / FO / DO…"
+              aria-label="Cari baris monitor"
+              className="h-9 w-full pl-8 sm:w-64"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={filter}
+              onChange={(event) => setFilter(event.target.value as Filter)}
+              className="h-9 rounded-md border bg-background px-2 text-sm"
+              aria-label="Filter status"
+            >
+              {FILTERS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={String(pageSize)}
+              onChange={(event) => setPageSize(Number(event.target.value) || 20)}
+              className="h-9 rounded-md border bg-background px-2 text-sm"
+              aria-label="Baris per halaman"
+            >
+              {[10, 20, 50].map((size) => (
+                <option key={size} value={size}>
+                  {size}/hal
+                </option>
+              ))}
+            </select>
+            <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={onRefresh}>
+              <RefreshCw className="h-4 w-4" /> Muat ulang
+            </Button>
+          </div>
         </div>
       </div>
+      {!loading && filtered.length > 0 && (
+        <p className="text-xs text-muted-foreground" role="status">
+          Menampilkan {rangeStart}–{rangeEnd} dari {filtered.length} baris
+          {query.trim() ? ` untuk “${query.trim()}”` : ""} · hal {safePage}/{totalPages}
+        </p>
+      )}
 
       {error && <p className="text-xs text-destructive">{error}</p>}
 
@@ -196,7 +258,9 @@ export function MonitorPanel({
       ) : filtered.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            Tidak ada task pada filter ini.
+            {query.trim()
+              ? `Tidak ada baris cocok untuk “${query.trim()}”.`
+              : "Tidak ada task pada filter ini."}
           </CardContent>
         </Card>
       ) : (
@@ -215,7 +279,7 @@ export function MonitorPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filtered.map((task) => (
+                {paged.map((task) => (
                   <TableRow
                     key={task.id}
                     className={cn(
@@ -314,6 +378,38 @@ export function MonitorPanel({
                 ))}
               </TableBody>
             </Table>
+          </div>
+          <div className="flex flex-col gap-2 border-t px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-muted-foreground">
+              {rangeStart}–{rangeEnd} dari {filtered.length}
+            </p>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="gap-1"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                aria-label="Halaman sebelumnya"
+              >
+                <ChevronLeft className="h-4 w-4" /> Prev
+              </Button>
+              <span className="min-w-16 text-center text-xs tabular-nums">
+                {safePage}/{totalPages}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="gap-1"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                aria-label="Halaman berikutnya"
+              >
+                Next <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
         </Card>
       )}

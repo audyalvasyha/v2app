@@ -39,6 +39,9 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
 
   const { id } = await params
+  if (typeof id !== "string" || id.length === 0 || id.length > 100) {
+    return NextResponse.json({ error: "Tugas tidak ditemukan." }, { status: 404 })
+  }
   const { data: task, error } = await admin
     .from("pre_arrival_tasks")
     .select("*")

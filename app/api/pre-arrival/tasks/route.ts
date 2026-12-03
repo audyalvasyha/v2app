@@ -39,14 +39,23 @@ export async function GET(request: Request) {
   }
 
   const tasks = (data ?? []) as PreArrivalTaskRow[]
+  // Satu pass: daftar per tanggal kecil (puluhan), tapi hindari 7x filter.
   const summary = {
     total: tasks.length,
-    belum: tasks.filter((task) => task.status === "belum").length,
-    wa_dibuka: tasks.filter((task) => task.status === "wa_dibuka").length,
-    terkirim: tasks.filter((task) => task.status === "terkirim").length,
-    selesai: tasks.filter((task) => task.status === "selesai").length,
-    gagal: tasks.filter((task) => task.status === "gagal").length,
-    perlu_verifikasi: tasks.filter((task) => task.name_status === "beda").length,
+    belum: 0,
+    wa_dibuka: 0,
+    terkirim: 0,
+    selesai: 0,
+    gagal: 0,
+    perlu_verifikasi: 0,
+  }
+  for (const task of tasks) {
+    if (task.status === "belum") summary.belum++
+    else if (task.status === "wa_dibuka") summary.wa_dibuka++
+    else if (task.status === "terkirim") summary.terkirim++
+    else if (task.status === "selesai") summary.selesai++
+    else if (task.status === "gagal") summary.gagal++
+    if (task.name_status === "beda") summary.perlu_verifikasi++
   }
 
   return NextResponse.json(

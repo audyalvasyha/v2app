@@ -29,8 +29,17 @@ export interface MapLocation {
     trafficFlow?: { level: "good" | "warning" | "critical" | "unknown"; currentSpeed?: number; freeFlowSpeed?: number } | null
 }
 
+export interface CustomerMarker {
+    id: string
+    name: string
+    latitude: number
+    longitude: number
+}
+
 export interface TrafficMapProps {
     locations: MapLocation[]
+    /** Tag tambahan di luar lokasi cuaca/rute (mis. titik customer). */
+    customerMarkers?: CustomerMarker[]
     selectedId: string | null
     onSelect: (id: string | null) => void
     /** Tampilkan garis SEMUA rute sekaligus. Default: hanya rute terpilih. */
@@ -52,12 +61,21 @@ const LEVEL_COLOR: Record<string, string> = {
 
 const NEUTRAL_COLOR = "#3b82f6"
 
+// Pin ungu untuk tag customer (di luar marker cuaca/pool). SVG inline supaya
+// tidak perlu aset tambahan dan tetap tajam saat peta di-zoom.
+const CUSTOMER_PIN_SVG = `
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="40" viewBox="0 0 28 40" fill="none" aria-hidden="true" style="filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))">
+  <path d="M14 1.5C6.9 1.5 1.5 6.9 1.5 14c0 9.4 12.5 24.5 12.5 24.5S26.5 23.4 26.5 14C26.5 6.9 21.1 1.5 14 1.5Z" fill="#6d28d9" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="14" cy="14" r="4.5" fill="#ffffff"/>
+</svg>`
+
 // Pusat kira-kira tengah Rokan Hilir (antara Bagan Batu & Bagansiapiapi)
 const CENTER: [number, number] = [1.9, 100.72]
 const ZOOM = 9
 
 export function TrafficMap({
     locations,
+    customerMarkers = [],
     selectedId,
     onSelect,
     showLines = false,
@@ -113,8 +131,8 @@ export function TrafficMap({
     }, [])
 
     // Simpan props terbaru agar callback map (tanpa re-init) selalu baca data baru.
-    const propsRef = useRef({ locations, selectedId, onSelect, showLines, showTraffic, onTrafficTileError, onTrafficTileRestore })
-    propsRef.current = { locations, selectedId, onSelect, showLines, showTraffic, onTrafficTileError, onTrafficTileRestore }
+    const propsRef = useRef({ locations, customerMarkers, selectedId, onSelect, showLines, showTraffic, onTrafficTileError, onTrafficTileRestore })
+    propsRef.current = { locations, customerMarkers, selectedId, onSelect, showLines, showTraffic, onTrafficTileError, onTrafficTileRestore }
 
     // Bootstrap map sekali
     useEffect(() => {
@@ -224,7 +242,7 @@ export function TrafficMap({
             const group = groupRef.current
             group.clearLayers()
 
-            const { locations: locs, selectedId: sel, showLines: lines } = propsRef.current
+            const { locations: locs, customerMarkers: customerTags, selectedId: sel, showLines: lines } = propsRef.current
             const hasSelection = Boolean(sel)
 
             // Garis rute: hanya rute terpilih, atau semua kalau toggle aktif
@@ -293,6 +311,28 @@ export function TrafficMap({
                 }
             }
 
+            // Tag customer (di luar lokasi cuaca) — pin ungu agar beda dari
+            // marker pool/tujuan. Digambar setelah marker lain supaya tetap
+            // terlihat walau koordinatnya berdekatan dengan pool.
+            for (const tag of customerTags) {
+                const icon = L.divIcon({
+                    // className kosong: jangan pakai kotak putih bawaan
+                    // .leaflet-div-icon, karena SVG-nya sudah berbentuk pin.
+                    className: "",
+                    html: CUSTOMER_PIN_SVG,
+                    iconSize: [28, 40],
+                    iconAnchor: [14, 38],
+                    tooltipAnchor: [0, -34],
+                })
+                L.marker([tag.latitude, tag.longitude], {
+                    icon,
+                    title: `Customer: ${tag.name}`,
+                    riseOnHover: true,
+                })
+                    .bindTooltip(`Customer: ${tag.name}`, { direction: "top" })
+                    .addTo(group)
+            }
+
             // Fit sekali saat data pertama siap; kalau ada rute terpilih, fokus ke rute itu.
             if (!fitOnceRef.current) {
                 const all: [number, number][] = locs.map((l) => [l.latitude, l.longitude] as [number, number])
@@ -323,7 +363,7 @@ export function TrafficMap({
         return () => {
             cancelled = true
         }
-    }, [locations, selectedId, showLines, showTraffic])
+    }, [locations, customerMarkers, selectedId, showLines, showTraffic])
 
     return (
         <div

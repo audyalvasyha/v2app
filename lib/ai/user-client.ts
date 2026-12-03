@@ -23,6 +23,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 export interface AuthedUserClient {
   client: SupabaseClient
   userId: string
+  /** Email terverifikasi dari Supabase Auth (sudah divalidasi via getUser). */
+  email: string | null
 }
 
 export type AuthResult =
@@ -89,5 +91,12 @@ export async function requireUserClient(request: Request): Promise<AuthResult> {
     }
   }
 
-  return { ok: true, value: { client, userId: data.user.id } }
+  return {
+    ok: true,
+    value: {
+      client,
+      userId: data.user.id,
+      email: typeof data.user.email === "string" ? data.user.email.trim().toLowerCase() : null,
+    },
+  }
 }

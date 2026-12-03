@@ -78,6 +78,10 @@ const TrafficView = dynamic(
   () => import("@/components/organisms/traffic-view").then((m) => m.TrafficView),
   { ssr: false, loading: TrafficPageSkeleton },
 )
+const PreArrivalAdmin = dynamic(
+  () => import("@/components/pre-arrival/admin-pre-arrival").then((m) => m.PreArrivalAdmin),
+  { ssr: false, loading: MonitoringPageSkeleton },
+)
 // Chat AI tidak perlu ikut chunk awal. Setelah pertama dibuka, komponen tetap
 // ter-mount (hidden) supaya proses jawaban tidak terputus saat pindah menu.
 const AIChat = dynamic(
@@ -416,6 +420,7 @@ function DashboardContent() {
       if (allowed.has("about")) void import("@/components/organisms/about-view")
       if (allowed.has("weather")) void import("@/components/organisms/weather-view")
       if (allowed.has("traffic")) void import("@/components/organisms/traffic-view")
+    if (allowed.has("pre-arrival")) void import("@/components/pre-arrival/admin-pre-arrival")
     }
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
@@ -1172,6 +1177,7 @@ function DashboardContent() {
     about: { title: 'Tentang Aplikasi', desc: 'Kisah di balik pengembangan Fleet Management System v2.' },
     skr: { title: 'SKR', desc: 'Sisa kiriman per armada dan sales.' },
     pengiriman: { title: 'Pengiriman', desc: 'Jam keluar, jam kembali, dan durasi.' },
+    'pre-arrival': { title: 'Pre Arrival', desc: 'Notifikasi toko H-30 via WhatsApp driver.' },
     ban: { title: 'Ban', desc: 'Kondisi ban per unit dari pemeriksaan driver.' },
     weather: { title: 'Perkiraan Cuaca', desc: 'Cuaca dan risiko perjalanan per daerah.' },
     traffic: { title: 'Monitoring Lalu Lintas', desc: 'Kondisi lalu lintas rute.' },
@@ -1192,6 +1198,7 @@ function DashboardContent() {
     analisa: ['Midaa', 'Ekspedisi', 'Analisa'],
     skr: ['Midaa', 'Ekspedisi', 'SKR'],
     pengiriman: ['Midaa', 'Ekspedisi', 'Pengiriman'],
+    'pre-arrival': ['Midaa', 'Ekspedisi', 'Pre Arrival'],
     weather: ['Midaa', 'Ekspedisi', 'Perkiraan Cuaca'],
     traffic: ['Midaa', 'Ekspedisi', 'Traffic'],
     about: ['Midaa', 'Tentang Aplikasi'],
@@ -1206,6 +1213,7 @@ function DashboardContent() {
     : activeView === 'monitoring' ? 'Cari unit untuk servis rutin… (ID, nopol)'
     : activeView === 'skr' ? 'Cari SKR… (nopol, salesman, nomor dokumen)'
     : activeView === 'pengiriman' ? 'Cari pengiriman… (nopol, freight order)'
+    : activeView === 'pre-arrival' ? 'Cari pre arrival… (toko, nopol, freight order)'
     : 'Cari data… (equipment, riwayat, SKR, pengiriman)'
 
   // Title tab browser mengikuti menu aktif — rapi di riwayat tab & bookmark.
@@ -1423,6 +1431,10 @@ function DashboardContent() {
           // Lalu lintas di-fetch langsung oleh komponen (server-side) —
           // tidak membebani query Supabase mana pun.
           <TrafficView />
+        )}
+
+        {activeView === 'pre-arrival' && (
+          <PreArrivalAdmin />
         )}
 
         {/* Tetap ter-mount saat pindah menu: pertanyaan yang belum dijawab

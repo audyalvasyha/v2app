@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { LogOut, ShieldAlert } from "lucide-react"
+import { ShieldAlert } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -37,7 +36,6 @@ const EMPTY_SUMMARY: PreArrivalTaskSummary = {
 
 export function PreArrivalAdmin() {
   usePageTitle("Pre Arrival")
-  const router = useRouter()
 
   const [token, setToken] = useState<string | null>(null)
   const [email, setEmail] = useState<string | null>(null)
@@ -70,7 +68,7 @@ export function PreArrivalAdmin() {
       const { data: row } = await supabase
         .from("app_users")
         .select("role")
-        .limit(1)
+        .eq("email", userEmail)
         .maybeSingle()
 
       if (!cancelled) setIsAdmin(roleForUser(userEmail, row?.role) === "admin")
@@ -82,15 +80,44 @@ export function PreArrivalAdmin() {
     }
   }, [])
 
+  // Token bisa kedaluwarsa saat tab lama terbuka: sekali 401, refresh
+  // sesi lalu coba ulang satu kali sebelum menampilkan error.
+  const fetchWithRefresh = useCallback(
+    async (url: string, init: RequestInit, currentToken: string) => {
+      let activeToken = currentToken
+      let response = await fetch(url, {
+        ...init,
+        headers: { ...(init.headers ?? {}), Authorization: `Bearer ${activeToken}` },
+        cache: "no-store",
+      })
+      if (response.status === 401) {
+        const { data } = await supabase.auth.refreshSession()
+        const next = data.session?.access_token
+        if (next) {
+          setToken(next)
+          activeToken = next
+          response = await fetch(url, {
+            ...init,
+            headers: { ...(init.headers ?? {}), Authorization: `Bearer ${activeToken}` },
+            cache: "no-store",
+          })
+        }
+      }
+      return response
+    },
+    [],
+  )
+
   const loadTasks = useCallback(async () => {
     if (!token) return
     setLoadingTasks(true)
     setLoadError(null)
     try {
-      const response = await fetch(`/api/pre-arrival/tasks?date=${encodeURIComponent(date)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      })
+      const response = await fetchWithRefresh(
+        `/api/pre-arrival/tasks?date=${encodeURIComponent(date)}`,
+        {},
+        token,
+      )
       const json = (await response.json().catch(() => null)) as {
         tasks?: PreArrivalTaskRow[]
         summary?: PreArrivalTaskSummary
@@ -106,16 +133,13 @@ export function PreArrivalAdmin() {
     } finally {
       setLoadingTasks(false)
     }
-  }, [date, token])
+  }, [date, token, fetchWithRefresh])
 
   const loadDrivers = useCallback(async () => {
     if (!token) return
     setLoadingDrivers(true)
     try {
-      const response = await fetch("/api/pre-arrival/drivers", {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      })
+      const response = await fetchWithRefresh("/api/pre-arrival/drivers", {}, token)
       if (!response.ok) {
         setLoadError(await readApiError(response, "Gagal memuat driver."))
         return
@@ -127,7 +151,7 @@ export function PreArrivalAdmin() {
     } finally {
       setLoadingDrivers(false)
     }
-  }, [token])
+  }, [token, fetchWithRefresh])
 
   useEffect(() => {
     if (isAdmin && token) {
@@ -136,36 +160,8 @@ export function PreArrivalAdmin() {
     }
   }, [isAdmin, token, loadTasks, loadDrivers])
 
-  async function handleLogout() {
-    await supabase.auth.signOut()
-    router.replace("/")
-  }
-
   return (
-    <div className="min-h-[100dvh] bg-background">
-      <header className="border-b border-border/70 bg-card/40">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-              Midaa · Outbound
-            </p>
-            <h1 className="text-lg font-semibold tracking-tight">Pre Arrival Alert (H-30)</h1>
-            <p className="text-xs text-muted-foreground">
-              Import daftar toko harian, pantau WhatsApp dan bukti driver.
-            </p>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            <Button variant="outline" size="sm" asChild>
-              <Link href="/">Dashboard</Link>
-            </Button>
-            <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => void handleLogout()}>
-              <LogOut className="h-4 w-4" /> Keluar
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-4 py-5">
+    <div>
         {isAdmin === null ? (
           <div className="space-y-3">
             <Skeleton className="h-10 w-64" />
@@ -237,7 +233,6 @@ export function PreArrivalAdmin() {
             </Tabs>
           </div>
         ) : null}
-      </main>
     </div>
   )
 }

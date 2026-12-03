@@ -11,21 +11,7 @@ export type PreArrivalAdminAuth =
   | { ok: true; admin: SupabaseClient; userId: string; email: string }
   | { ok: false; response: NextResponse }
 
-function emailFromRequest(request: Request): string | null {
-  const header = request.headers.get("authorization") ?? ""
-  if (!header.startsWith("Bearer ")) return null
-  const token = header.slice(7).trim()
-  const payload = token.split(".")[1]
-  if (!payload) return null
-  try {
-    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
-      email?: unknown
-    }
-    return typeof parsed.email === "string" ? parsed.email.trim().toLowerCase() : null
-  } catch {
-    return null
-  }
-}
+
 
 /**
  * Admin Pre Arrival wajib login Supabase Auth DAN berperan admin.
@@ -36,7 +22,10 @@ export async function requirePreArrivalAdmin(request: Request): Promise<PreArriv
   const auth = await requireUserClient(request)
   if (!auth.ok) return { ok: false, response: auth.response }
 
-  const email = emailFromRequest(request)
+  // Email diambil dari sesi yang SUDAH divalidasi requireUserClient
+  // (auth.getUser), bukan dari decode JWT mentah — payload yang di-decode
+  // tanpa verifikasi signature bisa dipalsukan client.
+  const email = auth.value.email
   if (!email) {
     return {
       ok: false,
@@ -55,10 +44,13 @@ export async function requirePreArrivalAdmin(request: Request): Promise<PreArriv
     }
   }
 
+  // Filter eksplisit ke baris milik user ini. RLS sudah membatasi ke
+  // baris sendiri, tapi tanpa filter row pertama tabel lain bisa kepilih
+  // bila policy berubah longgar.
   const { data: row, error } = await auth.value.client
     .from("app_users")
     .select("role")
-    .limit(1)
+    .eq("email", email)
     .maybeSingle()
 
   if (error) {

@@ -49,6 +49,11 @@ export function ImportPanel({ token, onImported }: ImportPanelProps) {
       setError("Pilih file CSV (boleh hasil ekspor Excel).")
       return
     }
+    // CSV 5000 baris ~ <1MB; tolak file raksasa sebelum dibaca ke memori.
+    if (file.size > 5 * 1024 * 1024) {
+      setError("File terlalu besar (maks 5 MB).")
+      return
+    }
 
     setFileName(file.name)
     setPreview(null)

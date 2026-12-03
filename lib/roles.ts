@@ -33,6 +33,7 @@ export const ALL_VIEWS: readonly View[] = [
     "monitoring",
     "skr",
     "pengiriman",
+    "pre-arrival",
     "ban",
     "weather",
     "traffic",

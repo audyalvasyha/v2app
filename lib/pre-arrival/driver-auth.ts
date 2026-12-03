@@ -109,12 +109,21 @@ export function isSameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin")
   if (!origin) return true
   try {
-    return new URL(origin).host === (request.headers.get("host") ?? "")
+    const originHost = new URL(origin).host.toLowerCase()
+    // Di balik proxy/tunnel, host asli bisa ada di x-forwarded-host.
+    const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0].trim().toLowerCase()
+    const host = (request.headers.get("host") ?? "").split(",")[0].trim().toLowerCase()
+    return originHost === host || (forwarded !== undefined && forwarded !== "" && originHost === forwarded)
   } catch {
     return false
   }
 }
 
 export function loginPlate(raw: unknown): string {
-  return normalizePlate(typeof raw === "string" ? raw : "")
+  // Batasi input mentah sebelum normalisasi agar scrypt/normalisasi
+  // tidak dipakai untuk CPU-DoS dengan string raksasa.
+  const text = typeof raw === "string" ? raw : ""
+  if (text.length > 64) return ""
+  const plate = normalizePlate(text)
+  return plate.length > 20 ? "" : plate
 }

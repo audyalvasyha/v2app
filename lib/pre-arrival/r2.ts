@@ -97,12 +97,27 @@ export async function presignProofUpload(params: {
   )
 }
 
+/** Content-Type paksa saat serve bukti, dari ekstensi key yang kita buat.
+ *  Mencegah file HTML/JS yang di-upload dengan header palsu dirender
+ *  sebagai halaman aktif saat admin membuka bukti di tab baru. */
+export function proofContentTypeForKey(key: string): ProofContentType {
+  if (key.endsWith(".png")) return "image/png"
+  if (key.endsWith(".webp")) return "image/webp"
+  return "image/jpeg"
+}
+
 export async function presignProofView(key: string): Promise<string> {
   const config = getR2Config()
   if (!config) throw new Error("R2 belum dikonfigurasi.")
   return getSignedUrl(
     getClient(config),
-    new GetObjectCommand({ Bucket: config.bucket, Key: key }),
+    new GetObjectCommand({
+      Bucket: config.bucket,
+      Key: key,
+      // Paksa tipe image + inline agar browser tidak sniff sebagai HTML.
+      ResponseContentType: proofContentTypeForKey(key),
+      ResponseContentDisposition: "inline",
+    }),
     { expiresIn: 60 * 60 },
   )
 }

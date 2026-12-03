@@ -1,7 +1,6 @@
 "use client"
 
 import React, { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
 import { Settings, History, Activity, LayoutDashboard, User, PanelLeftClose, PanelLeftOpen, Boxes, Send, Disc3, CloudSun, LogOut, MapPin, BotMessageSquare, Layers, ChevronDown, Info, ListChecks, ClipboardCheck, BellRing, type LucideIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { supabase } from "@/utils/supabase"
@@ -65,7 +64,6 @@ function SidebarSectionLabel({ label, collapsed }: { label: string; collapsed: b
 }
 
 export function Sidebar({ activeView, onViewChange, equipmentCounts, collapsed, onToggleCollapsed, allowedViews, displayName, mobileOpen = false }: SidebarProps) {
-  const router = useRouter()
   const can = (view: View) => allowedViews.includes(view)
   const [accountOpen, setAccountOpen] = useState(false)
   const [fleetOpen, setFleetOpen] = useState(true)
@@ -112,17 +110,6 @@ export function Sidebar({ activeView, onViewChange, equipmentCounts, collapsed, 
             active={activeView === 'dashboard'}
             collapsed={collapsed}
             onClick={() => onViewChange('dashboard')}
-          />
-        )}
-
-        {/* Halaman standalone /pre-arrival (bukan View dashboard). */}
-        {can('dashboard') && (
-          <SidebarButton
-            icon={BellRing}
-            label="Pre Arrival"
-            active={false}
-            collapsed={collapsed}
-            onClick={() => router.push('/pre-arrival')}
           />
         )}
 
@@ -234,6 +221,16 @@ export function Sidebar({ activeView, onViewChange, equipmentCounts, collapsed, 
             active={activeView === 'pengiriman'}
             collapsed={collapsed}
             onClick={() => onViewChange('pengiriman')}
+          />
+        )}
+
+        {can('pre-arrival') && (
+          <SidebarButton
+            icon={BellRing}
+            label="Pre Arrival"
+            active={activeView === 'pre-arrival'}
+            collapsed={collapsed}
+            onClick={() => onViewChange('pre-arrival')}
           />
         )}
 

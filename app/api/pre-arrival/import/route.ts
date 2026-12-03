@@ -40,16 +40,23 @@ function cleanTask(raw: unknown): PreArrivalCsvTask | null {
   if (!raw || typeof raw !== "object") return null
   const value = raw as Record<string, unknown>
   const tanggal = String(value.tanggal ?? "").trim()
-  const nopol = normalizePlate(String(value.nopol ?? ""))
-  const freightOrder = String(value.freight_order ?? "").trim()
-  const customerId = String(value.customer_id ?? "").trim()
-  const customerName = String(value.customer_name ?? "").trim()
+  const nopol = normalizePlate(String(value.nopol ?? "").slice(0, 64))
+  const freightOrder = String(value.freight_order ?? "").trim().slice(0, 64)
+  const customerId = String(value.customer_id ?? "").trim().slice(0, 64)
+  const customerName = String(value.customer_name ?? "").trim().slice(0, 200)
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) return null
-  if (!nopol || !freightOrder || !customerId || !customerName) return null
+  if (!nopol || nopol.length > 20 || !freightOrder || !customerId || !customerName) return null
 
   const delivery = Array.isArray(value.no_delivery)
-    ? value.no_delivery.map((item) => String(item).trim()).filter(Boolean)
+    ? [
+        ...new Set(
+          value.no_delivery
+            .slice(0, 100)
+            .map((item) => String(item).trim().slice(0, 64))
+            .filter(Boolean),
+        ),
+      ]
     : []
   const urutanRaw = Number(value.urutan)
 
@@ -57,11 +64,14 @@ function cleanTask(raw: unknown): PreArrivalCsvTask | null {
     tanggal,
     freight_order: freightOrder,
     nopol,
-    nama_delman: String(value.nama_delman ?? "").trim(),
+    nama_delman: String(value.nama_delman ?? "").trim().slice(0, 100),
     customer_id: customerId,
     customer_name: customerName,
-    no_delivery: [...new Set(delivery)],
-    urutan: Number.isFinite(urutanRaw) && urutanRaw > 0 ? Math.trunc(urutanRaw) : 0,
+    no_delivery: delivery,
+    urutan:
+      Number.isFinite(urutanRaw) && urutanRaw > 0
+        ? Math.min(Math.trunc(urutanRaw), 1_000_000)
+        : 0,
   }
 }
 
@@ -274,7 +284,10 @@ export async function POST(request: Request) {
 
   try {
     if (newDriverSet.size > 0) {
-      const defaultPinHash = hashPin("123")
+      // Salt unik per driver: hash yang sama untuk semua baris berarti
+      // satu salt dipakai ulang — bocor satu, bocor semua pola rainbow.
+      const pinHashByNopol = new Map<string, string>()
+      for (const nopol of newDriverSet) pinHashByNopol.set(nopol, hashPin("123"))
       const nameByNopol = new Map<string, string>()
       for (const item of prepared) {
         if (!item.driver && item.task.nama_delman && !nameByNopol.has(item.task.nopol)) {
@@ -283,9 +296,9 @@ export async function POST(request: Request) {
       }
 
       const rows = [...newDriverSet].map((nopol) => ({
-        nama: nameByNopol.get(nopol) || `Driver ${nopol}`,
+        nama: (nameByNopol.get(nopol) || `Driver ${nopol}`).slice(0, 100),
         nopol,
-        pin_hash: defaultPinHash,
+        pin_hash: pinHashByNopol.get(nopol) ?? hashPin("123"),
         active: true,
       }))
 

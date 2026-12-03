@@ -15,6 +15,9 @@ export async function POST(request: Request, { params }: RouteContext) {
   if (!auth.ok) return auth.response
 
   const { id } = await params
+  if (typeof id !== "string" || id.length === 0 || id.length > 100) {
+    return NextResponse.json({ error: "Task tidak ditemukan." }, { status: 404 })
+  }
   const { data: task, error } = await auth.admin
     .from("pre_arrival_tasks")
     .select("*")
@@ -56,6 +59,9 @@ export async function POST(request: Request, { params }: RouteContext) {
   if (action === "use-master") {
     if (task.status === "dibatalkan") {
       return NextResponse.json({ error: "Task sudah dibatalkan." }, { status: 409 })
+    }
+    if (!String(task.customer_name_master ?? "").trim()) {
+      return NextResponse.json({ error: "Nama master kosong; periksa customers_new." }, { status: 409 })
     }
     const { data, error: updateError } = await auth.admin
       .from("pre_arrival_tasks")
