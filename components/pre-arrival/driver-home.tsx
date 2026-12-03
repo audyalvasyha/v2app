@@ -418,8 +418,10 @@ export function DriverHome() {
                 type="button"
                 onClick={openDatePicker}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium",
-                  isToday ? "text-muted-foreground" : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium",
+                  isToday
+                    ? "border-border bg-muted/60 text-muted-foreground"
+                    : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
                 )}
                 aria-label={`Tanggal tugas: ${formatDateShort(date)}. Ketuk untuk ganti hari.`}
               >
@@ -442,7 +444,7 @@ export function DriverHome() {
 
           {!loading && tasks.length > 0 && (
             <div
-              className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary"
+              className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-foreground/10"
               role="progressbar"
               aria-valuenow={progressPct}
               aria-valuemin={0}
@@ -453,6 +455,33 @@ export function DriverHome() {
                 className="h-full rounded-full bg-primary transition-all"
                 style={{ width: `${progressPct}%` }}
               />
+            </div>
+          )}
+
+          {/* Pencarian menempel di header: daftar panjang tetap bisa dicari
+              tanpa menggeser ke atas dulu. */}
+          {!loading && !error && tasks.length > 6 && (
+            <div className="relative mt-2">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Cari toko, FO, atau DO…"
+                aria-label="Cari toko hari ini"
+                inputMode="search"
+                autoCorrect="off"
+                className="h-10 pr-9 pl-9 text-sm"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Hapus pencarian"
+                  className="absolute top-1/2 right-2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
           )}
 
@@ -524,7 +553,7 @@ export function DriverHome() {
                   </p>
                 </CardContent>
               </Card>
-            ) : (
+            ) : filteredOpen.length === 0 && filteredDone.length > 0 ? null : (
               <section className="space-y-2.5" aria-label="Toko yang belum selesai">
                 <div className="flex items-baseline justify-between gap-2 px-0.5">
                   <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
@@ -534,32 +563,6 @@ export function DriverHome() {
                     {query.trim() ? `${filteredOpen.length} hasil` : `${counts.open} toko lagi`}
                   </p>
                 </div>
-
-                {/* Bawa >6 toko sehari: pencarian jauh lebih cepat dari menggeser daftar. */}
-                {tasks.length > 6 && (
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      placeholder="Cari nama toko, FO, atau DO…"
-                      aria-label="Cari toko hari ini"
-                      inputMode="search"
-                      autoCorrect="off"
-                      className="h-10 pr-9 pl-9 text-sm"
-                    />
-                    {query && (
-                      <button
-                        type="button"
-                        onClick={() => setQuery("")}
-                        aria-label="Hapus pencarian"
-                        className="absolute top-1/2 right-2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                )}
 
                 {filteredOpen.length === 0 && filteredDone.length === 0 ? (
                   <div className="rounded-xl border bg-card px-4 py-8 text-center">
@@ -702,8 +705,8 @@ function TaskCard({
         ? "Nomor WA toko belum valid. Hubungi admin untuk memperbaikinya."
         : "Langkah 1 · kabari toko lewat WhatsApp"
       : task.status === "wa_dibuka"
-        ? "Langkah 2 · kirim screenshot chat WhatsApp-nya"
-        : "Langkah 3 · tandai selesai setelah bongkar muat"
+        ? "Langkah 2 · kirim screenshot chat WA"
+        : "Langkah 3 · selesai setelah bongkar muat"
 
   const disabled = busy || uploading
 
@@ -783,7 +786,9 @@ function TaskCard({
             </Button>
           )}
 
-          {canUpload && (
+          {/* Satu aksi utama per kartu: setelah bukti masuk, langkahnya adalah
+              menyelesaikan tugas — bukan mengunggah ulang. */}
+          {canUpload && !canComplete && (
             <Button
               asChild
               className={cn("h-11 w-full text-sm", uploading && "pointer-events-none opacity-60")}
@@ -818,6 +823,31 @@ function TaskCard({
           )}
 
           <div className="flex flex-wrap gap-2">
+            {canComplete && (
+              <Button
+                asChild
+                variant="outline"
+                className={cn(
+                  "h-9 flex-1 text-xs",
+                  uploading && "pointer-events-none opacity-60",
+                )}
+              >
+                <label className="cursor-pointer">
+                  <Camera className="h-3.5 w-3.5" />
+                  {uploading ? "Mengunggah…" : "Ganti bukti"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={uploading}
+                    onChange={(event) => {
+                      onUpload(event.target.files?.[0])
+                      event.target.value = ""
+                    }}
+                  />
+                </label>
+              </Button>
+            )}
             {canWaAgain && (
               <Button
                 type="button"
@@ -881,7 +911,7 @@ function TaskCard({
                     className={cn(
                       "h-9 rounded-md border px-2 text-xs font-medium transition-colors",
                       active
-                        ? "border-primary bg-primary/10 text-primary"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-background text-muted-foreground hover:text-foreground",
                     )}
                   >
