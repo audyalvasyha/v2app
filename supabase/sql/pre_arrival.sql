@@ -302,9 +302,61 @@ revoke all on function public.reopen_pre_arrival_task(uuid, text, uuid, text)
 grant execute on function public.reopen_pre_arrival_task(uuid, text, uuid, text)
   to service_role;
 
+-- ── Bacaan untuk Tanya Midaa ─────────────────────────────────
+--  Chatbot menjawab sebagai user yang login, sedangkan tabel di atas
+--  sengaja hanya untuk service_role. Jadi jalur bacanya lewat satu view
+--  sempit ini: tanpa nomor telepon toko, tanpa koordinat, tanpa kunci
+--  bukti R2 — nomor telepon toko adalah PII dan tetap tidak boleh ikut.
+--
+--  View TIDAK memakai security_invoker. Kalau dipasang, RLS tabel induk
+--  ikut berlaku dan user login tidak akan melihat satu baris pun. Ini
+--  keputusan sadar: yang boleh membaca hanya role authenticated (sudah
+--  login di dasbor), dan kolom sensitif sudah dibuang di daftar select.
+--  JANGAN menambahkan phone, latitude, atau longitude ke view ini.
+drop view if exists public.ai_pre_arrival;
+
+create view public.ai_pre_arrival as
+select
+  t.tanggal,
+  t.freight_order,
+  t.nopol,
+  t.driver_name,
+  t.customer_id,
+  t.customer_name,
+  t.customer_name_master,
+  t.no_delivery,
+  t.urutan,
+  t.status,
+  -- Label Indonesia supaya model tidak perlu menghafal arti kode status,
+  -- dan supaya istilahnya sama dengan yang dilihat admin di Monitor.
+  case t.status
+    when 'belum'      then 'Belum dikerjakan driver'
+    when 'wa_dibuka'  then 'WA sudah dibuka driver'
+    when 'terkirim'   then 'Bukti sudah diunggah, belum ditandai selesai'
+    when 'selesai'    then 'Selesai'
+    when 'gagal'      then 'Gagal'
+    when 'dibatalkan' then 'Dibatalkan admin'
+  end as status_label,
+  t.wa_opened_at,
+  t.proof_uploaded_at,
+  t.completed_at,
+  t.failure_reason,
+  t.failure_note,
+  t.name_status,
+  t.updated_at
+from public.pre_arrival_tasks t;
+
+comment on view public.ai_pre_arrival is
+  'Bacaan Pre Arrival untuk Tanya Midaa: status kunjungan per toko tanpa nomor telepon/koordinat.';
+
+grant select on public.ai_pre_arrival to authenticated;
+revoke all on public.ai_pre_arrival from anon;
+
 -- ── Verifikasi ───────────────────────────────────────────────
 --  select count(*) from public.pre_arrival_tasks;
 --  select nopol, nama, active from public.driver_profiles order by nopol;
 --  select * from public.pre_arrival_task_events order by created_at desc limit 10;
+--  select tanggal, customer_name, status_label from public.ai_pre_arrival
+--   order by tanggal desc limit 5;
 --  anon harus ditolak:
 --  curl "$SUPABASE_URL/rest/v1/pre_arrival_tasks?select=id" -H "apikey: <anon>"
