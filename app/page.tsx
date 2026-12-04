@@ -37,9 +37,7 @@ const ORGANIZATION_SCHEMA = {
   description:
     "Sistem manajemen armada dan pengiriman dari pool Bagan Batu, Riau: inventaris unit, riwayat perbaikan, jadwal servis, sisa kiriman (SKR), pengiriman outbound, monitoring lalu lintas, cuaca rute, dan Pre Arrival.",
   url: "https://www.transportbaganbatu.com/",
-  email: "audialfasha@gmail.com",
   areaServed: "Indonesia",
-  offers: { "@type": "Offer", price: "0", priceCurrency: "IDR" },
 }
 
 export default function Page() {
@@ -56,8 +54,9 @@ export default function Page() {
             perkiraan cuaca per rute, dan Pre Arrival pengiriman ke toko.
           </p>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            Dasbor dan data pelanggan hanya terbuka untuk pengguna terdaftar. Aktifkan JavaScript di
-            peramban untuk masuk, atau hubungi audialfasha@gmail.com.
+            Dasbor ini dipakai secara internal dan data pelanggan hanya terbuka untuk pengguna
+            terdaftar. Aktifkan JavaScript di peramban untuk masuk; akses diberikan oleh tim yang
+            mengelola sistem.
           </p>
         </div>
       </noscript>
