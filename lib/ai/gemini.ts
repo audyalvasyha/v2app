@@ -763,8 +763,9 @@ export async function answerQuestion(
       sql,
       rows,
       answer:
-        "Sudah aku cek dan tidak ada data yang cocok dengan filter itu. " +
-        "Kalau biasanya ada, coba longgarkan rentang tanggalnya atau plat yang dicari.",
+        "Sudah aku cek, belum ada data yang cocok dengan filter itu. " +
+        "Kalau soal pengiriman toko, coba sebut nama tokonya lebih persis atau " +
+        "tambahkan tanggalnya; kalau soal armada, longgarkan rentang tanggal atau platnya.",
       remembered: [],
     }
   }
@@ -806,6 +807,13 @@ export async function answerQuestion(
       "  yang masuk akal untuk Head of Transport (mis. cek plat X, tekan ulang",
       "  vendor Y, geser ritase rute Z).",
       "- Penilaian boleh tajam, tapi JANGAN mengarang penyebab yang tidak ada di data.",
+      "",
+      "Kalau hasilnya cuma satu baris untuk lookup operasional (mis. \"orderan",
+      "toko X dikirim kapan\"), jangan dipaksa jadi analisa: jawab seperti rekan",
+      "kerja yang baru selesai mengecek — tanggal, status, dan artinya untuk dia.",
+      "Insight KPI hanya kalau datanya mendukung. Contoh nada: \"Toko Rafezh",
+      "Computer dijadwalkan 3 Desember pakai B9262SXW, tapi driver belum",
+      "mengerjakan — jadi belum ada bukti kirim.\"",
     "",
     "Balas HANYA dengan JSON, tanpa penjelasan lain:",
     '{"jawaban": "<teks jawaban>", "ingat": ["<butir yang layak diingat>"], "saran": ["<maksimal 3 pertanyaan lanjutan yang relevan>"]}',

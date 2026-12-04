@@ -277,6 +277,88 @@ end $$;
 revoke all on public.skr_ringkasan, public.customers_ringkas from anon;
 grant select on public.skr_ringkasan, public.customers_ringkas to authenticated;
 
+-- ── 4b. Sapu bersih: anon tidak boleh membaca apa pun di schema public ──
+--  Kunci anon tertanam di bundle browser, jadi siapa pun yang membuka
+--  halaman login sudah memegangnya. Grant yang lolos ke anon = data bisa
+--  ditarik dari luar aplikasi, tanpa login sama sekali.
+--
+--  Kenapa sapuan, bukan tambal per tabel: bagian 3 dan 4 hanya menutup
+--  tabel inti dan dua view, sementara `anon` masih bisa membaca view/tabel
+--  dari script lain (`customers_ringkas`, `skr_ringkasan`, `ai_outbound_*`,
+--  `daily_tire_inspections`, `tire_check_details`) yang dijalankan ulang
+--  sesudah lockdown. Blok ini menutup semuanya, termasuk objek baru.
+--
+--  Ini aman untuk aplikasi ini: seluruh data ada di balik login. Halaman
+--  login, aset statis, dan robots.txt tidak membutuhkan grant database.
+--  Kalau suatu halaman mulai balas "permission denied", berarti halaman
+--  itu membaca data tanpa sesi — itu bug yang justru ingin ketahuan.
+--  Jangan kembali ke loop per objek dengan filter `not relispartition`:
+--  anak partisi ikut dapat grant dari default privilege, loop melewatinya,
+--  lalu verifikasi di bawah berhenti dengan pesan seolah ada grant lama
+--  yang lupa dibersihkan. `all tables` sudah mencakup partisi, view,
+--  matview, foreign table, dan grant per kolom; sequence diurus terpisah.
+do $$
+begin
+  execute 'revoke all on all tables    in schema public from anon';
+  execute 'revoke all on all sequences in schema public from anon';
+  -- Tabel yang dibuat script lain SETELAH ini pun tidak boleh terbuka:
+  -- default privilege proyek memberi anon grant otomatis pada tabel baru.
+  execute 'alter default privileges in schema public revoke all on tables from anon';
+end $$;
+
+--  Verifikasi keras: kalau masih ada jalur baca untuk anon, berhenti di sini
+--  dengan pesan jelas daripada diam-diam meninggalkan data terbuka.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select table_name, privilege_type
+      from information_schema.table_privileges
+     where grantee = 'anon'
+       and table_schema = 'public'
+       and privilege_type in ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+  loop
+    raise exception 'LOCKDOWN GAGAL: anon masih punya % pada public.%',
+      r.privilege_type, r.table_name;
+  end loop;
+
+  for r in
+    select table_name, column_name
+      from information_schema.column_privileges
+     where grantee = 'anon'
+       and table_schema = 'public'
+       and privilege_type = 'SELECT'
+  loop
+    raise exception 'LOCKDOWN GAGAL: anon masih bisa membaca kolom %.%',
+      r.table_name, r.column_name;
+  end loop;
+
+  -- Materialized view dan foreign table tidak muncul di information_schema,
+  -- dan sequence tidak pernah ikut `all tables`. Cek langsung ke katalog.
+  for r in
+    select c.relname, c.relkind
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public'
+       and c.relkind in ('m', 'f', 'S')
+       and case
+             when c.relkind = 'S'
+               then has_sequence_privilege('anon', c.oid, 'SELECT')
+             else has_table_privilege('anon', c.oid, 'SELECT')
+           end
+  loop
+    raise exception 'LOCKDOWN GAGAL: anon masih bisa membaca %.%',
+      r.relkind, r.relname;
+  end loop;
+
+  -- Catatan: grant warisan lewat role PUBLIC (mis. `spatial_ref_sys` dari
+  -- PostGIS) tidak terlihat sebagai grant anon dan tidak dicabut di atas,
+  -- karena beberapa extension memang sengaja membukanya untuk semua role.
+  -- Kalau ingin anon benar-benar nol, jalankan terpisah:
+  --   revoke all on all tables in schema public from public;
+end $$;
+
 -- ── 5. Verifikasi (jalankan manual di SQL Editor bila ingin cek) ──
 --   select tablename, policyname, roles from pg_policies
 --     where schemaname = 'public'
@@ -284,6 +366,15 @@ grant select on public.skr_ringkasan, public.customers_ringkas to authenticated;
 --   Harusnya hanya policy authenticated_baca_* di enam tabel:
 --   equipment, maintenance_histories, service_logs, armada_outbound,
 --   skr_detail, customers.
+--
+--   Cek anon benar-benar nol, termasuk grant warisan role PUBLIC
+--   (mis. spatial_ref_sys dari PostGIS yang dipasang di schema public):
+--   select c.relname from pg_class c
+--     join pg_namespace n on n.oid = c.relnamespace
+--    where n.nspname = 'public' and c.relkind in ('r','v','m','p','f','S')
+--      and has_table_privilege('anon', c.oid, 'SELECT');
+--   Kosong = aman. Kalau ada, tutup dengan:
+--     revoke all on all tables in schema public from public;
 --
 --   Cek grant kolom customers (harus TIDAK ada grant tingkat tabel):
 --   select distinct column_name from information_schema.column_privileges

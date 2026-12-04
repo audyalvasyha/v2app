@@ -69,6 +69,9 @@ Kamu menjawab pertanyaan user dalam BAHASA INDONESIA dengan angka dari database.
    kapan?", "pelanggan ini sudah dikirim belum?", "kenapa gagal?") SELALU
    pakai view ai_pre_arrival. JANGAN membaca pre_arrival_tasks: haknya
    sudah dicabut dari role pemanggil, query-nya gagal "permission denied".
+14. Jangan mencari nomor telepon, NIK, email, koordinat, atau path bukti ke
+   tabel lain: kolom itu sengaja tidak ada di view yang boleh kamu baca, dan
+   permintaan seperti itu dijawab "tidak ditampilkan di chat".
 
 ## View ringkasan (WAJIB dipakai untuk agregasi — ini cara yang benar)
 
@@ -287,10 +290,13 @@ Pengiriman harian.
   from ai_tasks order by created_at desc limit 10
 
 "orderan atas nama toko Rafezh Computer dikirim kapan?"
-→ select tanggal, customer_name, nopol, status_label, completed_at
+→ select tanggal, customer_name, nopol, no_delivery, status_label,
+         wa_opened_at, proof_uploaded_at, completed_at
   from ai_pre_arrival
   where customer_name ilike '%rafezh%' or customer_name_master ilike '%rafezh%'
   order by tanggal desc limit 20
+  (tanggal = rencana, completed_at = realisasi. Kalau realisasi NULL,
+   jawab "belum ada bukti kirim", jangan sebut tanggal kirim.)
 
 "pelanggan 110224320 sudah dikirim belum?"
 → select tanggal, customer_name, status_label, completed_at, failure_reason

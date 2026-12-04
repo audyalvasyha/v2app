@@ -112,7 +112,11 @@ select
   customer_name
 from public.customers_new;
 
-grant select on public.customers_ringkas to anon, authenticated;
+-- HANYA authenticated: kunci anon ada di bundle browser, jadi grant ke anon
+-- = daftar customer bisa ditarik tanpa login. Skrip ini pernah membuka lagi
+-- jalur yang sudah ditutup auth_lockdown.sql saat dijalankan ulang.
+revoke all on public.customers_ringkas from anon;
+grant select on public.customers_ringkas to authenticated;
 
 -- ── Verifikasi ─────────────────────────────────────────────────
 --  Harus 7 kolom (customer_id, customer_name, old_sold_to_party,

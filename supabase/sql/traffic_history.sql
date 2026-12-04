@@ -45,8 +45,14 @@ alter table public.traffic_history enable row level security;
 revoke all on public.traffic_history from anon;
 revoke all on public.traffic_history from authenticated;
 
-grant select on public.traffic_history to anon;
+-- Hanya user login. Halaman Lalu Lintas ada di balik gerbang login, jadi
+-- anon tidak butuh akses ke tabel ini.
 grant select on public.traffic_history to authenticated;
+
+-- Server (service_role) membaca tabel ini lewat fungsi agregasi di bawah,
+-- dan fungsi itu SECURITY INVOKER — hak tabel pemanggilnya ikut dipakai.
+-- Eksplisit, supaya tidak bergantung pada default privilege proyek.
+grant select on public.traffic_history to service_role;
 
 -- ── Retensi ──────────────────────────────────────────────────────
 --  Pola per jam cukup dihitung dari 30 hari terakhir (UI memakai
@@ -56,9 +62,13 @@ grant select on public.traffic_history to authenticated;
 
 -- ═══════════════════════════════════════════════════════════════
 --  Fungsi agregasi pola — dipanggil /api/traffic/history via RPC.
---  Dibuat STABLE security definer supaya policy RLS tidak memfilter
---  datanya sendiri (tabel dibaca lewat service-role saja di sisi
---  tulis, tapi SELECT via anon perlu ROLE untuk membaca agregat).
+--  SECURITY INVOKER (bukan definer): fungsi ini hanya bisa membaca baris
+--  yang boleh dibaca pemanggilnya. Di aplikasi pemanggilnya adalah klien
+--  service-role di server (lib/traffic-history.ts → getSupabaseAdmin),
+--  yang melewati RLS — itu sebabnya service_role butuh grant SELECT pada
+--  tabel di atas dan EXECUTE pada fungsi di bawah. Kalau nanti ada yang
+--  memanggil RPC ini dengan JWT user (role authenticated), hasilnya kosong:
+--  RLS di atas menyala tanpa policy SELECT.
 -- ═══════════════════════════════════════════════════════════════
 
 -- Pola rata-rata per jam WIB (0–23) dari 30 hari terakhir.
@@ -93,8 +103,16 @@ as $$
   order by 1;
 $$;
 
-grant execute on function public.traffic_hourly_pattern(text) to anon, authenticated;
-grant execute on function public.traffic_daily_pattern(text) to anon, authenticated;
+-- Hak execute: HANYA authenticated dan service_role. Mencabut dari anon
+-- saja tidak cukup — Postgres memberi EXECUTE ke role PUBLIC untuk setiap
+-- fungsi baru, dan anon anggota PUBLIC. service_role wajib disebut ulang:
+-- /api/traffic/history memakainya untuk grafik pola, dan tanpa grant ini
+-- halaman Lalu Lintas kehilangan grafiknya tanpa pesan error.
+revoke all on function public.traffic_hourly_pattern(text) from public, anon;
+revoke all on function public.traffic_daily_pattern(text)  from public, anon;
+
+grant execute on function public.traffic_hourly_pattern(text) to authenticated, service_role;
+grant execute on function public.traffic_daily_pattern(text)  to authenticated, service_role;
 
 -- ═══════════════════════════════════════════════════════════════
 --  Verifikasi
@@ -105,10 +123,14 @@ grant execute on function public.traffic_daily_pattern(text) to anon, authentica
 --       -d '{"location_id":"x","observed_hour":"x","level":"good","source":"estimated","current_speed":1,"free_flow_speed":1,"ratio":1}'
 --     → 42501 (permission denied)
 --
---  2) Fungsi agregasi boleh dipanggil siapa pun yang bisa baca:
+--  2) Fungsi agregasi HARUS ditolak untuk anon:
 --     curl "$SUPABASE_URL/rest/v1/rpc/traffic_hourly_pattern" \
 --       -H "apikey: <anon-key>" \
 --       -H "Content-Type: application/json" \
 --       -d '{"p_location":"kec-bangko"}'
---     → 200 dengan array (mungkin kosong bila datanya belum ada)
+--     → 401/42501 (permission denied for function)
+--
+--  3) Halaman Lalu Lintas tetap menampilkan grafik pola saat login:
+--     GET /api/traffic/history?locations=kec-bangko
+--     → 200 dan available=true (route memakai service_role, bukan anon).
 -- ═══════════════════════════════════════════════════════════════

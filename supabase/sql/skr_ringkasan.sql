@@ -22,9 +22,14 @@
 -- tidak tunduk pada RLS peran ini.
 alter table public.skr_detail enable row level security;
 
+-- HANYA authenticated: seluruh dasbor ada di balik Supabase Auth sejak
+-- auth_lockdown.sql. Policy/grant untuk anon = nomor DO, nama toko, dan
+-- nilai SKR bisa ditarik siapa pun yang memegang kunci anon.
 drop policy if exists "baca_skr_detail" on public.skr_detail;
 create policy "baca_skr_detail" on public.skr_detail
-  for select to anon using (true);
+  for select to authenticated using (true);
+
+revoke all on public.skr_detail from anon;
 
 drop policy if exists "tulis_skr_detail" on public.skr_detail;
 drop policy if exists "ubah_skr_detail" on public.skr_detail;
@@ -35,14 +40,10 @@ drop policy if exists "hapus_skr_detail" on public.skr_detail;
 -- pod_date TEXT "30-09-2026" → pod_d DATE  (bisa di-index & difilter)
 -- skr_value TEXT "1.500.000"  → nilai NUMERIC (bisa di-SUM)
 --
--- CATATAN: view sengaja dibuat TANPA "with (security_invoker = true)"
--- agar tidak bergantung pada fitur tersebut. Konsekuensinya, membaca
--- view memakai hak akses pemilik view sehingga RLS skr_detail tidak
--- berlaku saat membaca view. Ini tidak menambah eksposur apa pun di
--- sini, karena policy select di atas memang sudah terbuka untuk anon
--- (dashboard ini memang tanpa login). Jangan pernah memberi policy
--- select terbatas di masa depan tanpa menambahkan security_invoker
--- pada view ini.
+-- CATATAN: view sengaja dibuat TANPA "with (security_invoker = true)".
+-- Akibatnya membaca view memakai hak pemilik view, jadi RLS skr_detail
+-- tidak berlaku di sini: satu-satunya pagar adalah grant pada view
+-- (authenticated saja — lihat bagian grant di bawah). Jangan beri anon.
 -- View di-drop lebih dulu: CREATE OR REPLACE VIEW tidak boleh mengubah
 -- urutan/nama kolom yang sudah ada (error 42P16). View hanya query, jadi
 -- data tetap aman di tabel skr_detail.
@@ -179,8 +180,10 @@ left join public.salesman s
 --      (matview mendukung index, tetapi tidak menerapkan RLS).
 
 
--- ── Grant agar anon bisa membaca view ───────────────────────────
-grant select on public.skr_ringkasan to anon, authenticated;
+-- ── Grant: hanya authenticated ──────────────────────────────────
+-- View berjalan sebagai owner, jadi grant inilah satu-satunya pagar akses.
+revoke all on public.skr_ringkasan from anon;
+grant select on public.skr_ringkasan to authenticated;
 
 
 -- ═══════════════════════════════════════════════════════════════
@@ -202,7 +205,8 @@ select
   customer_name
 from public.customers_new;
 
-grant select on public.customers_ringkas to anon, authenticated;
+revoke all on public.customers_ringkas from anon;
+grant select on public.customers_ringkas to authenticated;
 
 -- Verifikasi (harus mengembalikan baris, bukan []):
 --   select * from public.customers_ringkas limit 3;
