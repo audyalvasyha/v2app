@@ -65,7 +65,11 @@ as $$
   from public.app_users u
 $$;
 
-revoke all on function public.app_user_names() from public;
+-- `from public` saja tidak cukup: default privilege Supabase memberi anon
+-- grant EXECUTE eksplisit saat fungsi dibuat, dan grant itu tidak ikut
+-- tercabut oleh revoke ke PUBLIC. Tanpa `anon`, daftar email staf bisa
+-- ditarik siapa pun yang memegang kunci anon lewat POST /rest/v1/rpc.
+revoke all on function public.app_user_names() from public, anon;
 grant execute on function public.app_user_names() to authenticated;
 
 -- ═══════════════════════════════════════════════════════════════
