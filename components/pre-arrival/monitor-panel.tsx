@@ -55,8 +55,11 @@ import {
 import { authHeaders, phoneLabel, readApiError } from "@/lib/pre-arrival/client"
 import { formatDateTimeWib } from "@/lib/pre-arrival/format"
 import {
+  FAILURE_REASON_LABEL,
+  FLEET_JENIS_LABEL,
   TASK_STATUS_BADGE,
   TASK_STATUS_LABEL,
+  type PreArrivalFleetEvent,
   type PreArrivalTaskEvent,
   type PreArrivalTaskRow,
   type PreArrivalTaskStatus,
@@ -70,6 +73,7 @@ interface MonitorPanelProps {
   onDateChange: (date: string) => void
   tasks: PreArrivalTaskRow[]
   summary: PreArrivalTaskSummary
+  fleet?: PreArrivalFleetEvent[]
   loading: boolean
   error: string | null
   onRefresh: () => void
@@ -128,6 +132,7 @@ export function MonitorPanel({
   onDateChange,
   tasks,
   summary,
+  fleet = [],
   loading,
   error,
   onRefresh,
@@ -185,6 +190,18 @@ export function MonitorPanel({
     }
     return map
   }, [filtered])
+
+  // Kendala armada berlaku per nopol, jadi cukup dikelompokkan per nopol
+  // untuk ditampilkan di baris pemisah driver.
+  const fleetByNopol = useMemo(() => {
+    const map = new Map<string, PreArrivalFleetEvent[]>()
+    for (const event of fleet) {
+      const list = map.get(event.nopol) ?? []
+      list.push(event)
+      map.set(event.nopol, list)
+    }
+    return map
+  }, [fleet])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const safePage = Math.min(page, totalPages)
@@ -494,6 +511,18 @@ export function MonitorPanel({
                                 {group?.total ?? 0} toko
                                 {group && group.selesai > 0 ? ` · ${group.selesai} selesai` : ""}
                               </span>
+                              {(fleetByNopol.get(task.nopol) ?? []).map((event) => (
+                                <Badge
+                                  key={event.id}
+                                  variant={event.jenis === "menginap" ? "warning" : "destructive"}
+                                  className="h-5 px-1.5 text-[10px]"
+                                  title={event.note ?? undefined}
+                                >
+                                  {FLEET_JENIS_LABEL[event.jenis]}
+                                  {event.alasan ? `: ${event.alasan}` : ""}
+                                  {event.freight_order ? ` · FO ${event.freight_order}` : ""}
+                                </Badge>
+                              ))}
                             </div>
                           </TableCell>
                         </TableRow>
@@ -548,6 +577,22 @@ export function MonitorPanel({
                           <Badge variant={TASK_STATUS_BADGE[task.status]}>
                             {TASK_STATUS_LABEL[task.status]}
                           </Badge>
+                          {task.status === "gagal" && task.failure_reason && (
+                            <p className="mt-1 text-[10px] font-medium leading-tight text-destructive">
+                              {FAILURE_REASON_LABEL[task.failure_reason]}
+                            </p>
+                          )}
+                          {task.failure_note && (
+                            <p className="mt-0.5 max-w-[14rem] text-[10px] leading-tight text-muted-foreground">
+                              {task.failure_note}
+                            </p>
+                          )}
+                          {task.skr_partial && (
+                            <p className="mt-1 text-[10px] font-medium leading-tight text-amber-700 dark:text-amber-400">
+                              SKR sebagian
+                              {task.skr_note ? `: ${task.skr_note}` : ""}
+                            </p>
+                          )}
                         </TableCell>
 
                         <TableCell className="px-3 py-2">

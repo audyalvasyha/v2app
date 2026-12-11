@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
 import {
   AlertTriangle,
@@ -14,6 +15,7 @@ import {
   Search,
   Send,
   Store,
+  Truck,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -26,13 +28,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useDriverBase } from "@/components/pre-arrival/driver-base"
 import { usePageTitle } from "@/hooks/use-page-title"
 import {
-  FAILURE_REASONS,
-  FAILURE_REASON_LABEL,
+  FLEET_JENIS_LABEL,
   TASK_STATUS_BADGE,
   TASK_STATUS_LABEL,
   type DriverSessionInfo,
   type DriverTask,
   type PreArrivalFailureReason,
+  type PreArrivalFleetEvent,
+  type PreArrivalFleetJenis,
 } from "@/lib/pre-arrival/types"
 import { formatDateShort, todayWib } from "@/lib/pre-arrival/format"
 import { cn } from "@/lib/utils"
@@ -42,9 +45,37 @@ interface TasksResponse {
   driver: DriverSessionInfo
   date: string
   tasks: DriverTask[]
+  fleet?: PreArrivalFleetEvent[]
+  fleetReady?: boolean
+  skrReady?: boolean
+}
+
+/** Data awal dari server (app/driver/page.tsx): daftar tampil tanpa fetch. */
+export interface DriverInitialData {
+  driver: DriverSessionInfo
+  date: string
+  tasks: DriverTask[]
+  fleet: PreArrivalFleetEvent[]
+  fleetReady: boolean
+  skrReady: boolean
 }
 
 const ACTION_HEADERS = { "Content-Type": "application/json" }
+
+// Panel hanya dibuka saat diketuk, jadi dimuat sebagai chunk terpisah.
+// JS awal untuk daftar toko tidak perlu membawa ketiga panel ini.
+const DriverFleetPanel = dynamic(
+  () => import("@/components/pre-arrival/driver-fleet-panel").then((mod) => mod.DriverFleetPanel),
+  { ssr: false },
+)
+const DriverSkrPanel = dynamic(
+  () => import("@/components/pre-arrival/driver-skr-panel").then((mod) => mod.DriverSkrPanel),
+  { ssr: false },
+)
+const DriverFailPanel = dynamic(
+  () => import("@/components/pre-arrival/driver-fail-panel").then((mod) => mod.DriverFailPanel),
+  { ssr: false },
+)
 
 async function readError(response: Response, fallback: string): Promise<string> {
   const json = (await response.json().catch(() => null)) as {
@@ -117,17 +148,23 @@ function stepNumber(task: DriverTask, index: number): number {
   return Number.isFinite(task.urutan) && task.urutan > 0 ? task.urutan : index + 1
 }
 
-export function DriverHome() {
+export function DriverHome({
+  initial = null,
+  initialError = null,
+}: {
+  initial?: DriverInitialData | null
+  initialError?: string | null
+}) {
   usePageTitle("Midaa Driver")
   const router = useRouter()
   const base = useDriverBase()
 
   const dateInputRef = useRef<HTMLInputElement>(null)
-  const [date, setDate] = useState(todayWib())
-  const [driver, setDriver] = useState<DriverSessionInfo | null>(null)
-  const [tasks, setTasks] = useState<DriverTask[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [date, setDate] = useState(initial?.date ?? todayWib())
+  const [driver, setDriver] = useState<DriverSessionInfo | null>(initial?.driver ?? null)
+  const [tasks, setTasks] = useState<DriverTask[]>(initial?.tasks ?? [])
+  const [loading, setLoading] = useState(initial === null && initialError === null)
+  const [error, setError] = useState<string | null>(initialError)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [uploadingId, setUploadingId] = useState<string | null>(null)
   const [failTaskId, setFailTaskId] = useState<string | null>(null)
@@ -137,6 +174,14 @@ export function DriverHome() {
   // Kartu yang sedang dibuka. Default: toko pertama yang belum selesai,
   // supaya driver langsung melihat aksi berikutnya tanpa membuka apa pun.
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  // Status armada (level FO) dan panel SKR sebagian (level toko).
+  const [fleet, setFleet] = useState<PreArrivalFleetEvent[]>(initial?.fleet ?? [])
+  const [fleetOpen, setFleetOpen] = useState(false)
+  const [fleetNote, setFleetNote] = useState("")
+  const [fleetBusy, setFleetBusy] = useState(false)
+  const [fleetFoKey, setFleetFoKey] = useState<string | null>(null)
+  const [skrTaskId, setSkrTaskId] = useState<string | null>(null)
+  const [skrNote, setSkrNote] = useState("")
 
   const loadTasks = useCallback(
     async (showLoading = true) => {
@@ -157,6 +202,7 @@ export function DriverHome() {
         }
         setDriver(json.driver)
         setTasks(json.tasks ?? [])
+        setFleet(json.fleet ?? [])
       } catch {
         setError("Tidak bisa menghubungi server. Periksa sinyal lalu coba lagi.")
       } finally {
@@ -166,9 +212,16 @@ export function DriverHome() {
     [base, date, router],
   )
 
+  // Data awal sudah dirender server untuk tanggal yang sama: lewati fetch
+  // pertama. Fetch tetap jalan saat tanggal diganti atau setelah aksi driver.
+  const skipFirstLoad = useRef(Boolean(initial))
   useEffect(() => {
+    if (skipFirstLoad.current) {
+      skipFirstLoad.current = false
+      if (initial?.date === date) return
+    }
     void loadTasks()
-  }, [loadTasks])
+  }, [loadTasks, initial, date])
 
   // Urutan kerja: toko yang belum tuntas di atas sesuai urutan kunjungan,
   // toko yang sudah selesai/gagal dikumpulkan di bawah.
@@ -260,6 +313,39 @@ export function DriverHome() {
   const progressPct = counts.total === 0 ? 0 : Math.round((counts.done / counts.total) * 100)
   const isToday = date === todayWib()
 
+  // FO yang masih punya sisa toko. Status armada berlaku per FO, jadi driver
+  // memilih FO-nya kalau hari itu memegang lebih dari satu FO.
+  const openFoList = useMemo(() => {
+    const map = new Map<string, { freight_order: string; tanggal: string; sisa: number }>()
+    for (const task of openTasks) {
+      const key = `${task.tanggal}|${task.freight_order}`
+      const entry = map.get(key) ?? {
+        freight_order: task.freight_order,
+        tanggal: task.tanggal,
+        sisa: 0,
+      }
+      entry.sisa += 1
+      map.set(key, entry)
+    }
+    return [...map.values()]
+  }, [openTasks])
+
+  const selectedFo =
+    openFoList.find((fo) => `${fo.tanggal}|${fo.freight_order}` === fleetFoKey) ??
+    openFoList[0] ??
+    null
+
+  // Ringkasan status armada per FO, ditempel di kartu toko FO tersebut.
+  const fleetByFo = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const event of fleet) {
+      const key = `${event.tanggal}|${event.freight_order}`
+      const label = FLEET_JENIS_LABEL[event.jenis]
+      map.set(key, map.has(key) ? `${map.get(key)} + ${label}` : label)
+    }
+    return map
+  }, [fleet])
+
   function openDatePicker() {
     const input = dateInputRef.current
     if (!input) return
@@ -350,25 +436,100 @@ export function DriverHome() {
     }
   }
 
-  async function handleComplete(task: DriverTask) {
+  async function handleComplete(task: DriverTask, skr?: { note: string }) {
     setBusyId(task.id)
     try {
       const response = await fetch(`/api/driver/tasks/${task.id}/action`, {
         method: "POST",
         headers: ACTION_HEADERS,
-        body: JSON.stringify({ action: "complete" }),
+        body: JSON.stringify({
+          action: "complete",
+          skrPartial: Boolean(skr),
+          skrNote: skr?.note ?? "",
+        }),
       })
       if (!response.ok) {
         toast.error(await readError(response, "Gagal menandai selesai."))
         return
       }
-      toast.success(`${task.customer_name} ditandai selesai.`)
+      toast.success(
+        skr
+          ? `${task.customer_name} selesai dengan catatan SKR.`
+          : `${task.customer_name} ditandai selesai.`,
+      )
+      setSkrTaskId(null)
+      setSkrNote("")
       await loadTasks(false)
     } catch {
       toast.error("Tidak bisa menghubungi server. Coba lagi.")
     } finally {
       setBusyId(null)
     }
+  }
+
+  function openSkr(task: DriverTask) {
+    setSkrTaskId(task.id)
+    setSkrNote("")
+  }
+
+  async function submitSkr() {
+    const task = tasks.find((item) => item.id === skrTaskId)
+    if (!task) return
+    const note = skrNote.trim()
+    if (note.length < 3) {
+      toast.error("Isi catatan SKR dulu, misal: 2 karton retur.")
+      return
+    }
+    await handleComplete(task, { note })
+  }
+
+  async function sendFleet(payload: Record<string, unknown>): Promise<boolean> {
+    setFleetBusy(true)
+    try {
+      const response = await fetch("/api/driver/fleet", {
+        method: "POST",
+        headers: ACTION_HEADERS,
+        body: JSON.stringify(payload),
+      })
+      if (!response.ok) {
+        toast.error(await readError(response, "Gagal menyimpan status armada."))
+        return false
+      }
+      await loadTasks(false)
+      return true
+    } catch {
+      toast.error("Tidak bisa menghubungi server. Coba lagi.")
+      return false
+    } finally {
+      setFleetBusy(false)
+    }
+  }
+
+  async function startFleet(jenis: PreArrivalFleetJenis) {
+    if (!selectedFo) return
+    if (jenis === "kendala_armada" && fleetNote.trim().length < 3) {
+      toast.error("Tulis kendalanya dulu, misal: ban dalam pecah.")
+      return
+    }
+    const ok = await sendFleet({
+      action: "start",
+      freight_order: selectedFo.freight_order,
+      tanggal: selectedFo.tanggal,
+      jenis,
+      note: fleetNote.trim(),
+    })
+    if (!ok) return
+    setFleetNote("")
+    toast.success(
+      jenis === "menginap"
+        ? "Armada ditandai menginap. Sisa toko lanjut besok."
+        : "Kendala armada tersimpan. Sisa toko ditandai tertunda.",
+    )
+  }
+
+  async function endFleet(event: PreArrivalFleetEvent) {
+    const ok = await sendFleet({ action: "end", id: event.id })
+    if (ok) toast.success("Status armada ditutup. Sisa toko aktif lagi.")
   }
 
   function openFail(task: DriverTask) {
@@ -404,7 +565,7 @@ export function DriverHome() {
     }
   }
 
-  const initial = (driver?.nama ?? "D").trim().charAt(0).toUpperCase() || "D"
+  const initialLetter = (driver?.nama ?? "D").trim().charAt(0).toUpperCase() || "D"
 
   return (
     <div
@@ -414,7 +575,7 @@ export function DriverHome() {
       <header className="sticky top-0 z-20 border-b bg-card pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-[480px] items-center gap-3 px-4 pt-3 pb-2">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold text-secondary-foreground">
-            {initial}
+            {initialLetter}
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold leading-tight">
@@ -481,6 +642,56 @@ export function DriverHome() {
                 className="h-full rounded-full bg-primary transition-all"
                 style={{ width: `${progressPct}%` }}
               />
+            </div>
+          )}
+
+          {/* Status armada: satu tombol untuk seluruh sisa toko di FO ini. */}
+          {!loading && !error && (openFoList.length > 0 || fleet.length > 0) && (
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={() => setFleetOpen((value) => !value)}
+                aria-expanded={fleetOpen}
+                className={cn(
+                  "flex h-8 w-full items-center justify-between gap-2 rounded-md border px-2 text-xs font-medium",
+                  fleet.length > 0
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                    : "border-border bg-muted/40 text-muted-foreground",
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Truck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {fleet.length > 0
+                      ? `Armada: ${fleet
+                          .map((event) => FLEET_JENIS_LABEL[event.jenis])
+                          .join(" + ")}`
+                      : "Status armada · normal"}
+                  </span>
+                </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    "h-3.5 w-3.5 shrink-0 transition-transform",
+                    fleetOpen && "rotate-180",
+                  )}
+                />
+              </button>
+
+              {fleetOpen && (
+                <DriverFleetPanel
+                  fleet={fleet}
+                  date={date}
+                  openFoList={openFoList}
+                  selectedFo={selectedFo}
+                  note={fleetNote}
+                  busy={fleetBusy}
+                  onNote={setFleetNote}
+                  onSelectFo={setFleetFoKey}
+                  onStart={(jenis) => void startFleet(jenis)}
+                  onEnd={(event) => void endFleet(event)}
+                />
+              )}
             </div>
           )}
 
@@ -661,9 +872,21 @@ export function DriverHome() {
                           failOpen={failTaskId === task.id}
                           failReason={failReason}
                           failNote={failNote}
+                          carryLabel={
+                            task.tanggal !== date ? formatDateShort(task.tanggal) : null
+                          }
+                          fleetLabel={
+                            fleetByFo.get(`${task.tanggal}|${task.freight_order}`) ?? null
+                          }
+                          skrOpen={skrTaskId === task.id}
+                          skrNote={skrNote}
                           onWa={() => void handleWa(task)}
                           onUpload={(file) => void handleUpload(task, file)}
                           onComplete={() => void handleComplete(task)}
+                          onOpenSkr={() => openSkr(task)}
+                          onCancelSkr={() => setSkrTaskId(null)}
+                          onSkrNote={setSkrNote}
+                          onSubmitSkr={() => void submitSkr()}
                           onOpenFail={() => openFail(task)}
                           onCancelFail={() => setFailTaskId(null)}
                           onFailReason={setFailReason}
@@ -691,6 +914,11 @@ export function DriverHome() {
                       <p className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
                         {task.customer_name}
                       </p>
+                      {task.skr_partial && (
+                        <Badge variant="warning" className="h-5 px-2 text-[10px]">
+                          SKR
+                        </Badge>
+                      )}
                       <Badge variant={TASK_STATUS_BADGE[task.status]} className="h-5 px-2 text-[10px]">
                         {TASK_STATUS_LABEL[task.status]}
                       </Badge>
@@ -722,9 +950,17 @@ function TaskCard({
   failOpen,
   failReason,
   failNote,
+  carryLabel,
+  fleetLabel,
+  skrOpen,
+  skrNote,
   onWa,
   onUpload,
   onComplete,
+  onOpenSkr,
+  onCancelSkr,
+  onSkrNote,
+  onSubmitSkr,
   onOpenFail,
   onCancelFail,
   onFailReason,
@@ -741,9 +977,19 @@ function TaskCard({
   failOpen: boolean
   failReason: PreArrivalFailureReason
   failNote: string
+  /** Tanggal asal kalau toko ini sisa dari hari sebelumnya. */
+  carryLabel: string | null
+  /** Status armada aktif untuk FO toko ini. */
+  fleetLabel: string | null
+  skrOpen: boolean
+  skrNote: string
   onWa: () => void
   onUpload: (file: File | undefined) => void
   onComplete: () => void
+  onOpenSkr: () => void
+  onCancelSkr: () => void
+  onSkrNote: (note: string) => void
+  onSubmitSkr: () => void
   onOpenFail: () => void
   onCancelFail: () => void
   onFailReason: (reason: PreArrivalFailureReason) => void
@@ -812,6 +1058,17 @@ function TaskCard({
             FO {task.freight_order}
             {delivery ? ` · ${delivery}` : ""}
           </span>
+          {carryLabel && (
+            <span className="mt-0.5 block text-[10px] font-medium text-amber-700 dark:text-amber-400">
+              Sisa {carryLabel}
+            </span>
+          )}
+          {fleetLabel && (
+            <span className="mt-1 inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">
+              <Truck className="h-3 w-3" />
+              {fleetLabel}
+            </span>
+          )}
         </span>
         <ChevronDown
           aria-hidden="true"
@@ -922,6 +1179,18 @@ function TaskCard({
                 Buka WA lagi
               </Button>
             )}
+            {canComplete && !skrOpen && (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 flex-1 text-xs"
+                onClick={onOpenSkr}
+                disabled={disabled}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Selesai + SKR
+              </Button>
+            )}
             {mapsUrl && (
               <Button asChild variant="outline" className="h-9 flex-1 text-xs">
                 <a href={mapsUrl} target="_blank" rel="noreferrer">
@@ -945,71 +1214,28 @@ function TaskCard({
           </div>
         </div>
 
+        {skrOpen && (
+          <DriverSkrPanel
+            note={skrNote}
+            busy={busy}
+            onNote={onSkrNote}
+            onSubmit={onSubmitSkr}
+            onClose={onCancelSkr}
+          />
+        )}
+
         {failOpen && (
-          <div className="mt-3 space-y-2.5 rounded-lg border bg-muted/30 p-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-[13px] font-semibold">Ada kendala di toko ini?</p>
-                <p className="text-[11px] text-muted-foreground">Pilih alasannya, lalu simpan.</p>
-              </div>
-              <button
-                type="button"
-                onClick={onCancelFail}
-                className="shrink-0 text-[11px] text-muted-foreground underline underline-offset-4"
-              >
-                Tutup
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Alasan gagal">
-              {FAILURE_REASONS.map((reason) => {
-                const active = failReason === reason
-                return (
-                  <button
-                    key={reason}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onFailReason(reason)}
-                    className={cn(
-                      "h-9 rounded-md border px-2 text-xs font-medium transition-colors",
-                      active
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-background text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {FAILURE_REASON_LABEL[reason]}
-                  </button>
-                )
-              })}
-            </div>
-
-            <Input
-              value={failNote}
-              onChange={(event) => onFailNote(event.target.value)}
-              placeholder="Catatan tambahan (opsional)"
-              maxLength={500}
-              className="h-9 text-sm"
-            />
-
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                className="h-10 flex-1 text-sm"
-                onClick={onSubmitFail}
-                disabled={busy}
-              >
-                Simpan kendala
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-10 text-sm"
-                onClick={onCancelFail}
-              >
-                Batal
-              </Button>
-            </div>
-          </div>
+          <DriverFailPanel
+            canComplete={canComplete}
+            busy={busy}
+            reason={failReason}
+            note={failNote}
+            onReason={onFailReason}
+            onNote={onFailNote}
+            onSubmit={onSubmitFail}
+            onClose={onCancelFail}
+            onOpenSkr={onOpenSkr}
+          />
         )}
         </div>
       )}

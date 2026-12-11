@@ -83,8 +83,13 @@ create table if not exists public.pre_arrival_tasks (
   completed_at          timestamptz,
   failure_reason        text
                         check (failure_reason is null or failure_reason in
-                          ('toko_tutup', 'tidak_ada_orang', 'parkir_penuh', 'barang_ditolak', 'lainnya')),
+                          ('toko_tutup', 'tidak_ada_orang', 'parkir_penuh', 'barang_ditolak',
+                           'skr', 'akses_jalan', 'lainnya')),
   failure_note          text,
+  -- Level toko: barang diterima tetapi ada karton retur (SKR sebagian).
+  -- Status tetap 'selesai' supaya toko dihitung terantar.
+  skr_partial           boolean not null default false,
+  skr_note              text,
   reviewed_at           timestamptz,
   reviewed_by           uuid,
   created_at            timestamptz not null default now(),
@@ -116,6 +121,29 @@ create index if not exists pre_arrival_tasks_date_status_idx
   on public.pre_arrival_tasks (tanggal, status);
 create index if not exists pre_arrival_tasks_nopol_date_idx
   on public.pre_arrival_tasks (nopol, tanggal);
+
+-- ── Migrasi: alasan level toko + SKR sebagian ────────────────
+--  Tabel di atas dibuat dengan `if not exists`, jadi database lama tidak
+--  ikut berubah. Blok ini menambah kolom dan memperbarui daftar alasan
+--  tanpa menghapus data. Aman diulang.
+
+alter table public.pre_arrival_tasks
+  add column if not exists skr_partial boolean not null default false,
+  add column if not exists skr_note    text;
+
+alter table public.pre_arrival_tasks
+  drop constraint if exists pre_arrival_tasks_failure_reason_check;
+
+alter table public.pre_arrival_tasks
+  add constraint pre_arrival_tasks_failure_reason_check
+  check (failure_reason is null or failure_reason in
+    ('toko_tutup', 'tidak_ada_orang', 'parkir_penuh', 'barang_ditolak',
+     'skr', 'akses_jalan', 'lainnya'));
+
+comment on column public.pre_arrival_tasks.skr_partial is
+  'true = toko selesai diantar, tetapi ada karton yang diretur (SKR sebagian).';
+comment on column public.pre_arrival_tasks.skr_note is
+  'Catatan SKR sebagian dari driver: jumlah karton atau barang yang diretur.';
 
 -- ── RLS: service role only ────────────────────────────────────
 --  API admin & driver sama-sama server-side. Browser tidak pernah
@@ -302,6 +330,44 @@ revoke all on function public.reopen_pre_arrival_task(uuid, text, uuid, text)
 grant execute on function public.reopen_pre_arrival_task(uuid, text, uuid, text)
   to service_role;
 
+-- ── Status armada (level FO / nopol) ─────────────────────────
+--  Kendala mobil atau menginap berlaku untuk seluruh sisa toko pada satu
+--  FO, bukan per toko. Driver tidak perlu menandai 12 kartu toko satu-satu.
+--  Satu baris = satu kejadian; "Lanjut jalan" menutup baris dengan
+--  active = false. Riwayat tidak dihapus.
+
+create table if not exists public.pre_arrival_fleet_events (
+  id             uuid primary key default gen_random_uuid(),
+  tanggal        date not null,
+  freight_order  text not null,
+  nopol          text not null,
+  jenis          text not null
+                 check (jenis in ('kendala_armada', 'menginap')),
+  alasan         text,
+  note           text,
+  active         boolean not null default true,
+  started_at     timestamptz not null default now(),
+  ended_at       timestamptz,
+  created_by     text,
+  created_at     timestamptz not null default now()
+);
+
+comment on table public.pre_arrival_fleet_events is
+  'Kendala armada / menginap per FO per nopol. Aktif = sisa toko FO itu tertunda.';
+
+-- Satu kejadian aktif per FO per jenis. Kendala dan menginap boleh aktif
+-- bersamaan (mobil rusak lalu driver menginap).
+create unique index if not exists pre_arrival_fleet_events_active_idx
+  on public.pre_arrival_fleet_events (tanggal, freight_order, nopol, jenis)
+  where active;
+
+create index if not exists pre_arrival_fleet_events_nopol_idx
+  on public.pre_arrival_fleet_events (nopol, active, tanggal desc);
+
+alter table public.pre_arrival_fleet_events enable row level security;
+revoke all on public.pre_arrival_fleet_events from anon, authenticated;
+grant all on public.pre_arrival_fleet_events to service_role;
+
 -- ── Bacaan untuk Tanya Midaa ─────────────────────────────────
 --  Chatbot menjawab sebagai user yang login, sedangkan tabel di atas
 --  sengaja hanya untuk service_role. Jadi jalur bacanya lewat satu view
@@ -341,10 +407,44 @@ select
   t.proof_uploaded_at,
   t.completed_at,
   t.failure_reason,
+  -- Alasan dalam bahasa manusia, sama dengan tombol di HP driver.
+  case t.failure_reason
+    when 'toko_tutup'     then 'Toko tutup'
+    when 'tidak_ada_orang' then 'Tidak ada orang'
+    when 'parkir_penuh'   then 'Parkir penuh / tidak bisa masuk'
+    when 'barang_ditolak' then 'Barang ditolak'
+    when 'skr'            then 'SKR / tolakan penuh'
+    when 'akses_jalan'    then 'Akses jalan tidak bisa dilalui'
+    when 'lainnya'        then 'Lainnya'
+  end as failure_reason_label,
   t.failure_note,
+  t.skr_partial,
+  t.skr_note,
   t.name_status,
-  t.updated_at
-from public.pre_arrival_tasks t;
+  t.updated_at,
+  -- Status armada level FO: satu kendala menutup semua sisa toko FO itu.
+  coalesce(f.kendala, false) as armada_kendala,
+  coalesce(f.menginap, false) as armada_menginap,
+  f.status_armada
+from public.pre_arrival_tasks t
+left join lateral (
+  select
+    bool_or(e.jenis = 'kendala_armada') as kendala,
+    bool_or(e.jenis = 'menginap')       as menginap,
+    string_agg(
+      case e.jenis
+        when 'kendala_armada' then 'Kendala armada'
+        when 'menginap'       then 'Menginap, lanjut besok'
+      end
+      || coalesce(': ' || nullif(btrim(coalesce(e.alasan, e.note, '')), ''), ''),
+      '; ' order by e.started_at
+    ) as status_armada
+  from public.pre_arrival_fleet_events e
+  where e.active
+    and e.tanggal = t.tanggal
+    and e.freight_order = t.freight_order
+    and e.nopol = t.nopol
+) f on true;
 
 comment on view public.ai_pre_arrival is
   'Bacaan Pre Arrival untuk Tanya Midaa: status kunjungan per toko tanpa nomor telepon/koordinat.';

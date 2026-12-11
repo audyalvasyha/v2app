@@ -85,7 +85,12 @@ export async function POST(request: Request, { params }: RouteContext) {
       .eq("driver_id", driver!.id)
       .select("status,wa_opened_at,proof_path,proof_uploaded_at,completed_at,failure_reason")
       .maybeSingle()
-    if (updateError) throw new Error(updateError.message)
+    if (updateError) {
+      // Kode asli (mis. 42703 = kolom belum ada) perlu sampai ke pemanggil.
+      const wrapped = new Error(updateError.message) as Error & { code?: string }
+      wrapped.code = updateError.code
+      throw wrapped
+    }
     return data
   }
 
@@ -181,6 +186,17 @@ export async function POST(request: Request, { params }: RouteContext) {
     }
 
     if (action === "complete") {
+      // SKR sebagian: barang diterima, tetapi ada karton yang diretur.
+      // Status utama tetap 'selesai' supaya toko dihitung terantar.
+      const skrPartial = body.skrPartial === true
+      const skrNote =
+        typeof body.skrNote === "string" ? body.skrNote.trim().slice(0, 500) : ""
+      if (skrPartial && skrNote.length < 3) {
+        return NextResponse.json(
+          { error: "Isi catatan SKR: jumlah karton atau barang yang diretur." },
+          { status: 400 },
+        )
+      }
       if (task.status === "selesai") {
         return NextResponse.json({ ok: true, status: "selesai" })
       }
@@ -190,8 +206,13 @@ export async function POST(request: Request, { params }: RouteContext) {
           { status: 409 },
         )
       }
-      await updateTask({ status: "selesai", completed_at: now })
-      return NextResponse.json({ ok: true, status: "selesai" })
+      await updateTask({
+        status: "selesai",
+        completed_at: now,
+        skr_partial: skrPartial,
+        skr_note: skrPartial ? skrNote : null,
+      })
+      return NextResponse.json({ ok: true, status: "selesai", skr_partial: skrPartial })
     }
 
     if (action === "fail") {
@@ -218,7 +239,16 @@ export async function POST(request: Request, { params }: RouteContext) {
 
     return NextResponse.json({ error: "Aksi tidak dikenal." }, { status: 400 })
   } catch (error) {
+    const code = (error as { code?: string } | null)?.code
     console.error("[pre-arrival/driver-action] gagal:", error)
-    return NextResponse.json({ error: "Gagal menyimpan perubahan. Coba lagi." }, { status: 500 })
+    return NextResponse.json(
+      {
+        error:
+          code === "42703"
+            ? "Kolom SKR belum ada. Jalankan ulang supabase/sql/pre_arrival.sql."
+            : "Gagal menyimpan perubahan. Coba lagi.",
+      },
+      { status: code === "42703" ? 503 : 500 },
+    )
   }
 }

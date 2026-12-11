@@ -5,7 +5,7 @@ import {
   requirePreArrivalAdmin,
 } from "@/lib/pre-arrival/admin-auth"
 import { todayWib } from "@/lib/pre-arrival/format"
-import type { PreArrivalTaskRow } from "@/lib/pre-arrival/types"
+import type { PreArrivalFleetEvent, PreArrivalTaskRow } from "@/lib/pre-arrival/types"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -38,7 +38,17 @@ export async function GET(request: Request) {
     )
   }
 
+  // Status armada (kendala/menginap) satu level di atas toko. Kalau tabelnya
+  // belum ada, monitor tetap jalan tanpa badge armada.
+  const fleetResult = await auth.admin
+    .from("pre_arrival_fleet_events")
+    .select("id,tanggal,freight_order,nopol,jenis,alasan,note,active,started_at,ended_at")
+    .eq("tanggal", date)
+    .eq("active", true)
+    .order("started_at", { ascending: true })
+
   const tasks = (data ?? []) as PreArrivalTaskRow[]
+  const fleet = fleetResult.error ? [] : ((fleetResult.data ?? []) as PreArrivalFleetEvent[])
   // Satu pass: daftar per tanggal kecil (puluhan), tapi hindari 7x filter.
   const summary = {
     total: tasks.length,
@@ -59,7 +69,7 @@ export async function GET(request: Request) {
   }
 
   return NextResponse.json(
-    { ok: true, date, tasks, summary },
+    { ok: true, date, tasks, summary, fleet, fleetReady: !fleetResult.error },
     { headers: { "Cache-Control": "no-store" } },
   )
 }
