@@ -609,7 +609,7 @@ export function DriverHome() {
           )}
 
           {/* Status armada: satu tombol untuk seluruh sisa toko di FO ini. */}
-          {!loading && !error && openFoList.length > 0 && (
+          {!loading && !error && (openFoList.length > 0 || fleet.length > 0) && (
             <div className="mt-2">
               <button
                 type="button"
@@ -1315,8 +1315,10 @@ function TaskCard({
           <div className="mt-3 space-y-2.5 rounded-lg border bg-muted/30 p-3">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="text-[13px] font-semibold">Ada kendala di toko ini?</p>
-                <p className="text-[11px] text-muted-foreground">Pilih alasannya, lalu simpan.</p>
+                <p className="text-[13px] font-semibold">Kendala di toko ini</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Level DO. Toko batal dikirim, atau barang retur sebagian (SKR).
+                </p>
               </div>
               <button
                 type="button"
@@ -1326,6 +1328,30 @@ function TaskCard({
                 Tutup
               </button>
             </div>
+
+            {canComplete ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 w-full justify-start gap-2 border-amber-500/40 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-400"
+                onClick={() => {
+                  onCancelFail()
+                  onOpenSkr()
+                }}
+                disabled={disabled}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                SKR sebagian · barang diretur, toko tetap selesai
+              </Button>
+            ) : (
+              <p className="rounded-md border border-border bg-background px-2.5 py-2 text-[10px] leading-snug text-muted-foreground">
+                SKR sebagian bisa dicatat setelah bukti screenshot WhatsApp terkirim.
+              </p>
+            )}
+
+            <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+              Atau toko batal dikirim
+            </p>
 
             <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Alasan gagal">
               {FAILURE_REASONS.map((reason) => {
