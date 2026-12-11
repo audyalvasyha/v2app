@@ -16,7 +16,25 @@ export type PreArrivalFailureReason =
   | "tidak_ada_orang"
   | "parkir_penuh"
   | "barang_ditolak"
+  | "skr"
+  | "akses_jalan"
   | "lainnya"
+
+/** Kendala level FO/nopol, bukan level toko. */
+export type PreArrivalFleetJenis = "kendala_armada" | "menginap"
+
+export interface PreArrivalFleetEvent {
+  id: string
+  tanggal: string
+  freight_order: string
+  nopol: string
+  jenis: PreArrivalFleetJenis
+  alasan: string | null
+  note: string | null
+  active: boolean
+  started_at: string
+  ended_at: string | null
+}
 
 export interface PreArrivalCsvTask {
   tanggal: string
@@ -53,6 +71,8 @@ export interface PreArrivalTaskRow {
   completed_at: string | null
   failure_reason: PreArrivalFailureReason | null
   failure_note: string | null
+  skr_partial: boolean
+  skr_note: string | null
   reviewed_at: string | null
   created_at: string
   updated_at: string
@@ -78,6 +98,8 @@ export interface DriverTask {
   proof_uploaded_at: string | null
   has_proof: boolean
   failure_reason: PreArrivalFailureReason | null
+  skr_partial: boolean
+  skr_note: string | null
 }
 
 export interface DriverSessionInfo {
@@ -185,6 +207,8 @@ export const FAILURE_REASON_LABEL: Record<PreArrivalFailureReason, string> = {
   tidak_ada_orang: "Tidak ada orang",
   parkir_penuh: "Parkir penuh",
   barang_ditolak: "Barang ditolak",
+  skr: "SKR / tolak penuh",
+  akses_jalan: "Akses jalan",
   lainnya: "Lainnya",
 }
 
@@ -193,10 +217,21 @@ export const FAILURE_REASONS: PreArrivalFailureReason[] = [
   "tidak_ada_orang",
   "parkir_penuh",
   "barang_ditolak",
+  "skr",
+  "akses_jalan",
   "lainnya",
 ]
+
+export const FLEET_JENIS_LABEL: Record<PreArrivalFleetJenis, string> = {
+  kendala_armada: "Kendala armada",
+  menginap: "Menginap",
+}
 
 
 export function isFailureReason(value: unknown): value is PreArrivalFailureReason {
   return typeof value === "string" && FAILURE_REASONS.includes(value as PreArrivalFailureReason)
+}
+
+export function isFleetJenis(value: unknown): value is PreArrivalFleetJenis {
+  return value === "kendala_armada" || value === "menginap"
 }

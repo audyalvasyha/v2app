@@ -14,6 +14,7 @@ import { readApiError } from "@/lib/pre-arrival/client"
 import { todayWib } from "@/lib/pre-arrival/format"
 import type {
   DriverProfile,
+  PreArrivalFleetEvent,
   PreArrivalTaskRow,
   PreArrivalTaskSummary,
 } from "@/lib/pre-arrival/types"
@@ -45,6 +46,7 @@ export function PreArrivalAdmin() {
   const [date, setDate] = useState(todayWib())
   const [tasks, setTasks] = useState<PreArrivalTaskRow[]>([])
   const [summary, setSummary] = useState<PreArrivalTaskSummary>(EMPTY_SUMMARY)
+  const [fleet, setFleet] = useState<PreArrivalFleetEvent[]>([])
   const [drivers, setDrivers] = useState<DriverProfile[]>([])
   const [loadingTasks, setLoadingTasks] = useState(false)
   const [loadingDrivers, setLoadingDrivers] = useState(false)
@@ -121,6 +123,7 @@ export function PreArrivalAdmin() {
       const json = (await response.json().catch(() => null)) as {
         tasks?: PreArrivalTaskRow[]
         summary?: PreArrivalTaskSummary
+        fleet?: PreArrivalFleetEvent[]
       } | null
       if (!response.ok) {
         setLoadError(await readApiError(response, "Gagal memuat task Pre Arrival."))
@@ -128,6 +131,7 @@ export function PreArrivalAdmin() {
       }
       setTasks(json?.tasks ?? [])
       setSummary(json?.summary ?? EMPTY_SUMMARY)
+      setFleet(json?.fleet ?? [])
     } catch {
       setLoadError("Tidak bisa menghubungi server.")
     } finally {
@@ -222,6 +226,7 @@ export function PreArrivalAdmin() {
                   onDateChange={setDate}
                   tasks={tasks}
                   summary={summary}
+                  fleet={fleet}
                   loading={loadingTasks}
                   error={loadError}
                   onRefresh={() => void loadTasks()}

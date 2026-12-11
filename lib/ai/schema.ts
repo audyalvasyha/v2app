@@ -145,14 +145,30 @@ pengiriman toko; jangan membaca pre_arrival_tasks.
   status (text) | status_label (text, versi Indonesia dari status) |
   wa_opened_at (timestamptz) | proof_uploaded_at (timestamptz) |
   completed_at (timestamptz, waktu driver menandai selesai/gagal) |
-  failure_reason (text) | failure_note (text) |
+  failure_reason (text) | failure_reason_label (text) | failure_note (text) |
+  skr_partial (boolean) | skr_note (text) |
+  armada_kendala (boolean) | armada_menginap (boolean) |
+  status_armada (text) |
   name_status ('ok' atau 'beda') | updated_at (timestamptz)
 Arti status: belum = belum dikerjakan driver; wa_dibuka = driver sudah
 membuka WhatsApp ke toko; terkirim = bukti screenshot sudah diunggah tapi
 belum ditandai selesai; selesai = tuntas; gagal = tidak bisa dikirim;
 dibatalkan = dibatalkan admin, driver tidak berangkat. failure_reason hanya
 berisi salah satu dari: toko_tutup, tidak_ada_orang, parkir_penuh,
-barang_ditolak, lainnya. "No pelanggan" yang disebut user adalah
+barang_ditolak, skr, akses_jalan, lainnya. Kolom failure_reason_label sudah
+berisi versi Indonesianya (contoh: 'SKR / tolakan penuh', 'Akses jalan tidak
+bisa dilalui'). Pakai failure_reason_label saat menjawab user, jangan
+menerjemahkan sendiri.
+skr_partial = true berarti toko TETAP selesai diantar, hanya sebagian barang
+diretur atau ditolak. Ini bukan gagal kirim: jangan masukkan ke status gagal,
+tapi sebutkan ada retur sebagian dan baca skr_note untuk alasannya.
+status_armada berisi kendala level armada untuk satu freight order dan berlaku
+untuk SEMUA toko di FO itu, contohnya 'Kendala armada: mobil mogok' atau
+'Menginap, lanjut besok'. Kalau status_armada tidak null, sisa toko yang belum
+selesai di FO itu tertunda karena masalah mobil, bukan karena tokonya tutup.
+Satu kendala armada bisa muncul di banyak baris toko pada nopol dan tanggal
+yang sama; jangan menghitungnya sebagai banyak kejadian.
+"No pelanggan" yang disebut user adalah
 customer_id. Nama toko bisa beda antara CSV dan master, jadi cari di KEDUA
 kolom customer_name dan customer_name_master dengan ilike.
 Kalau tanggal yang ditanyakan belum ada barisnya, berarti toko itu belum
@@ -160,7 +176,18 @@ masuk jadwal Pre Arrival — katakan begitu, jangan mengarang jadwal.
 
 ## Tabel dasar (hanya kalau view di atas tidak cukup)
 
+### pre_arrival_fleet_events
+Log kendala armada per hari per freight order per nopol. Satu baris per
+kejadian, bukan per toko. Untuk pertanyaan toko pakai ai_pre_arrival; tabel
+ini hanya untuk menghitung berapa kali armada bermasalah atau menginap.
+  tanggal (date) | freight_order (text) | nopol (text) |
+  jenis ('kendala_armada' atau 'menginap') | alasan (text) | note (text) |
+  active (boolean, true = masih berjalan) | started_at (timestamptz) |
+  ended_at (timestamptz, null kalau belum ditutup) | created_by (text)
+Hanya satu baris aktif per (tanggal, freight_order, nopol, jenis).
+
 ### skr_ringkasan  (view)
+
 Sisa kiriman per baris POD.
   pod_d (date, sudah diparse) | pod_date (text mentah) | nilai (numeric) | qty (bigint) |
   customer_id (bigint) | delivery_number (text) | license_no (text, plat) |
@@ -304,9 +331,30 @@ Pengiriman harian.
   order by tanggal desc limit 10
 
 "toko mana yang gagal dikirim minggu ini?"
-→ select tanggal, customer_name, nopol, failure_reason, failure_note
+→ select tanggal, customer_name, nopol, failure_reason_label, failure_note
   from ai_pre_arrival where status = 'gagal' and tanggal >= current_date - 7
   order by tanggal desc limit 50
+
+"kenapa toko itu gagal dikirim?"
+→ select tanggal, customer_name, failure_reason_label, failure_note,
+         status_armada
+  from ai_pre_arrival
+  where customer_name ilike '%<nama toko>%' or customer_name_master ilike '%<nama toko>%'
+  order by tanggal desc limit 10
+  (kalau status_armada terisi, penyebabnya armada, bukan toko)
+
+"toko mana yang hanya retur sebagian (SKR)?"
+→ select tanggal, customer_name, nopol, skr_note
+  from ai_pre_arrival where skr_partial and tanggal >= current_date - 7
+  order by tanggal desc limit 50
+
+"unit mana yang menginap atau kendala armada hari ini?"
+→ select nopol, freight_order, status_armada,
+         count(*) as jml_toko,
+         count(*) filter (where status in ('belum','wa_dibuka','terkirim')) as jml_tertunda
+  from ai_pre_arrival
+  where tanggal = current_date and status_armada is not null
+  group by nopol, freight_order, status_armada order by nopol
 
 "plat apa saja yang telat servis?"
 → select e.license_plate, e.last_odometer, s.next_service_date
