@@ -349,6 +349,40 @@ R2_BUCKET_NAME=<bucket-name>
 Bucket R2 harus mengizinkan CORS untuk upload langsung dari browser:
 method `PUT, GET, HEAD`, allowed headers `*`, dan origin domain aplikasi
 (atau `*` karena akses file tetap memakai presigned URL berumur pendek).
+Tanpa CORS, upload gagal dengan pesan `Failed to fetch` walaupun URL
+presigned-nya valid, karena preflight `OPTIONS` ditolak R2.
+
+Pasang sekali dengan skrip (Node 20+):
+
+```bash
+node --env-file=.env.local scripts/set-r2-cors.mjs
+node --env-file=.env.local scripts/set-r2-cors.mjs --show
+```
+
+Atau tempel manual di Cloudflare Dashboard → R2 → bucket → Settings →
+CORS Policy:
+
+```json
+[
+  {
+    "AllowedOrigins": [
+      "https://transportbaganbatu.com",
+      "https://www.transportbaganbatu.com",
+      "https://driver.transportbaganbatu.com",
+      "https://skr.transportbaganbatu.com",
+      "http://localhost:3000"
+    ],
+    "AllowedMethods": ["GET", "PUT", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+Kalau browser tetap tidak bisa menjangkau R2 (mis. jaringan kantor
+memblokir domain R2), lampiran sampai 4 MB otomatis dikirim lewat route
+server `/api/attachments` sebagai cadangan.
 File lampiran disimpan di bucket privat; browser menerima presigned URL
 dari `/api/attachments`, bukan access key R2. Complaint Board menyimpan dua
 lampiran terpisah: foto bukti komplain dan dokumentasi penyelesaian — yang

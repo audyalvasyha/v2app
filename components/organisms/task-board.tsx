@@ -163,6 +163,37 @@ function LocalAttachmentPreview({ file, alt }: { file: File; alt: string }) {
     )
 }
 
+/** Batas upload lewat server; body fungsi Vercel maksimal 4,5 MB. */
+const SERVER_UPLOAD_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * Kirim file lewat route server, bukan langsung ke R2. Dipakai saat browser
+ * tidak bisa menjangkau R2: bucket tanpa CORS, atau jaringan yang memblokir
+ * domain R2. Route meneruskan file ke bucket dengan kredensial server.
+ */
+async function uploadAttachmentViaServer(file: File, abandonedPath: string): Promise<{ path: string }> {
+    const { data } = await supabase.auth.getSession()
+    const token = data.session?.access_token
+    if (!token) throw new Error("Sesi tidak ditemukan. Silakan masuk ulang.")
+
+    // PUT bisa saja sudah masuk ke R2 tetapi responsnya diblokir browser.
+    // Hapus objek itu supaya bucket tidak menyimpan lampiran yatim.
+    void removeR2Attachment(abandonedPath)
+
+    const body = new FormData()
+    body.append("file", file)
+    const response = await fetch("/api/attachments", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body,
+    })
+    const payload = (await response.json().catch(() => null)) as { error?: string; path?: string } | null
+    if (!response.ok || !payload?.path) {
+        throw new Error(payload?.error || `Upload lampiran gagal (${response.status}).`)
+    }
+    return { path: payload.path }
+}
+
 /** Validasi + upload satu lampiran ke R2. Mengembalikan object key bila sukses. */
 async function uploadTaskAttachment(file: File): Promise<{ path: string } | { error: string }> {
     const mime = attachmentMime(file)
@@ -194,12 +225,26 @@ async function uploadTaskAttachment(file: File): Promise<{ path: string } | { er
         if (!uploadResponse.ok) {
             throw new Error(`Upload ke R2 gagal (${uploadResponse.status}).`)
         }
+        return { path: ticket.path }
     } catch (uploadError) {
         const detail = uploadError instanceof Error ? uploadError.message : "tidak diketahui"
-        return { error: `Gagal upload lampiran: ${detail}. Periksa konfigurasi CORS bucket R2.` }
-    }
 
-    return { path: ticket.path }
+        // File kecil masih bisa diselamatkan lewat server. File besar tidak:
+        // Vercel menolak body di atas 4,5 MB.
+        if (file.size <= SERVER_UPLOAD_MAX_BYTES) {
+            try {
+                return await uploadAttachmentViaServer(file, ticket.path)
+            } catch (fallbackError) {
+                const fallbackDetail =
+                    fallbackError instanceof Error ? fallbackError.message : "tidak diketahui"
+                return { error: `Gagal upload lampiran: ${fallbackDetail}. Periksa konfigurasi CORS bucket R2.` }
+            }
+        }
+
+        return {
+            error: `Gagal upload lampiran: ${detail}. File lebih dari 4 MB, jadi tidak bisa lewat server. Periksa konfigurasi CORS bucket R2.`,
+        }
+    }
 }
 
 /** Nama tampilan untuk email atribusi; fallback ke bagian sebelum @. */

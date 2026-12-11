@@ -27,6 +27,12 @@ export const dynamic = "force-dynamic"
 
 const KEY_PREFIX = "complaints/"
 
+/**
+ * Batas upload lewat server. Vercel menolak body fungsi di atas 4,5 MB,
+ * jadi jalur cadangan ini hanya menerima file sampai 4 MB.
+ */
+const PROXY_MAX_BYTES = 4 * 1024 * 1024
+
 interface R2Config {
   accountId: string
   accessKeyId: string
@@ -124,6 +130,42 @@ export async function POST(request: Request) {
   }
 
   const client = getClient(config)
+
+  // Jalur cadangan: browser tidak selalu bisa memanggil R2 langsung (bucket
+  // tanpa CORS, atau jaringan kantor yang memblokir domain R2). Untuk file
+  // kecil, browser mengirim file ke route ini dan server yang meneruskan.
+  if ((request.headers.get("content-type") ?? "").startsWith("multipart/form-data")) {
+    try {
+      const form = await request.formData()
+      const file = form.get("file")
+      if (!(file instanceof File)) return fail("File lampiran tidak ditemukan.")
+
+      const contentType = file.type || String(form.get("contentType") ?? "")
+      if (!isTaskAttachmentType(contentType)) {
+        return fail("Lampiran harus berupa gambar PNG atau JPEG.")
+      }
+      if (file.size <= 0 || file.size > PROXY_MAX_BYTES) {
+        return fail("Upload lewat server maksimal 4 MB.")
+      }
+
+      const ext = contentType === "image/png" ? "png" : "jpg"
+      const key = `${KEY_PREFIX}${auth.value.userId}/${crypto.randomUUID()}.${ext}`
+      await client.send(
+        new PutObjectCommand({
+          Bucket: config.bucket,
+          Key: key,
+          ContentType: contentType,
+          ContentLength: file.size,
+          Body: new Uint8Array(await file.arrayBuffer()),
+        }),
+      )
+      return NextResponse.json({ path: key })
+    } catch (error) {
+      console.error("[attachments] proxy upload failed:", error)
+      return fail("Gagal upload lampiran lewat server. Coba lagi sebentar.", 502)
+    }
+  }
+
   const action = body.action
 
   try {
