@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
 import {
   AlertTriangle,
@@ -27,8 +28,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useDriverBase } from "@/components/pre-arrival/driver-base"
 import { usePageTitle } from "@/hooks/use-page-title"
 import {
-  FAILURE_REASONS,
-  FAILURE_REASON_LABEL,
   FLEET_JENIS_LABEL,
   TASK_STATUS_BADGE,
   TASK_STATUS_LABEL,
@@ -51,7 +50,32 @@ interface TasksResponse {
   skrReady?: boolean
 }
 
+/** Data awal dari server (app/driver/page.tsx): daftar tampil tanpa fetch. */
+export interface DriverInitialData {
+  driver: DriverSessionInfo
+  date: string
+  tasks: DriverTask[]
+  fleet: PreArrivalFleetEvent[]
+  fleetReady: boolean
+  skrReady: boolean
+}
+
 const ACTION_HEADERS = { "Content-Type": "application/json" }
+
+// Panel hanya dibuka saat diketuk, jadi dimuat sebagai chunk terpisah.
+// JS awal untuk daftar toko tidak perlu membawa ketiga panel ini.
+const DriverFleetPanel = dynamic(
+  () => import("@/components/pre-arrival/driver-fleet-panel").then((mod) => mod.DriverFleetPanel),
+  { ssr: false },
+)
+const DriverSkrPanel = dynamic(
+  () => import("@/components/pre-arrival/driver-skr-panel").then((mod) => mod.DriverSkrPanel),
+  { ssr: false },
+)
+const DriverFailPanel = dynamic(
+  () => import("@/components/pre-arrival/driver-fail-panel").then((mod) => mod.DriverFailPanel),
+  { ssr: false },
+)
 
 async function readError(response: Response, fallback: string): Promise<string> {
   const json = (await response.json().catch(() => null)) as {
@@ -124,17 +148,23 @@ function stepNumber(task: DriverTask, index: number): number {
   return Number.isFinite(task.urutan) && task.urutan > 0 ? task.urutan : index + 1
 }
 
-export function DriverHome() {
+export function DriverHome({
+  initial = null,
+  initialError = null,
+}: {
+  initial?: DriverInitialData | null
+  initialError?: string | null
+}) {
   usePageTitle("Midaa Driver")
   const router = useRouter()
   const base = useDriverBase()
 
   const dateInputRef = useRef<HTMLInputElement>(null)
-  const [date, setDate] = useState(todayWib())
-  const [driver, setDriver] = useState<DriverSessionInfo | null>(null)
-  const [tasks, setTasks] = useState<DriverTask[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [date, setDate] = useState(initial?.date ?? todayWib())
+  const [driver, setDriver] = useState<DriverSessionInfo | null>(initial?.driver ?? null)
+  const [tasks, setTasks] = useState<DriverTask[]>(initial?.tasks ?? [])
+  const [loading, setLoading] = useState(initial === null && initialError === null)
+  const [error, setError] = useState<string | null>(initialError)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [uploadingId, setUploadingId] = useState<string | null>(null)
   const [failTaskId, setFailTaskId] = useState<string | null>(null)
@@ -145,7 +175,7 @@ export function DriverHome() {
   // supaya driver langsung melihat aksi berikutnya tanpa membuka apa pun.
   const [expandedId, setExpandedId] = useState<string | null>(null)
   // Status armada (level FO) dan panel SKR sebagian (level toko).
-  const [fleet, setFleet] = useState<PreArrivalFleetEvent[]>([])
+  const [fleet, setFleet] = useState<PreArrivalFleetEvent[]>(initial?.fleet ?? [])
   const [fleetOpen, setFleetOpen] = useState(false)
   const [fleetNote, setFleetNote] = useState("")
   const [fleetBusy, setFleetBusy] = useState(false)
@@ -182,9 +212,16 @@ export function DriverHome() {
     [base, date, router],
   )
 
+  // Data awal sudah dirender server untuk tanggal yang sama: lewati fetch
+  // pertama. Fetch tetap jalan saat tanggal diganti atau setelah aksi driver.
+  const skipFirstLoad = useRef(Boolean(initial))
   useEffect(() => {
+    if (skipFirstLoad.current) {
+      skipFirstLoad.current = false
+      if (initial?.date === date) return
+    }
     void loadTasks()
-  }, [loadTasks])
+  }, [loadTasks, initial, date])
 
   // Urutan kerja: toko yang belum tuntas di atas sesuai urutan kunjungan,
   // toko yang sudah selesai/gagal dikumpulkan di bawah.
@@ -528,7 +565,7 @@ export function DriverHome() {
     }
   }
 
-  const initial = (driver?.nama ?? "D").trim().charAt(0).toUpperCase() || "D"
+  const initialLetter = (driver?.nama ?? "D").trim().charAt(0).toUpperCase() || "D"
 
   return (
     <div
@@ -538,7 +575,7 @@ export function DriverHome() {
       <header className="sticky top-0 z-20 border-b bg-card pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-[480px] items-center gap-3 px-4 pt-3 pb-2">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold text-secondary-foreground">
-            {initial}
+            {initialLetter}
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold leading-tight">
@@ -642,105 +679,18 @@ export function DriverHome() {
               </button>
 
               {fleetOpen && (
-                <div className="mt-2 space-y-2.5 rounded-lg border bg-muted/30 p-3">
-                  {fleet.length > 0 && (
-                    <div className="space-y-1.5">
-                      {fleet.map((event) => (
-                        <div
-                          key={event.id}
-                          className="flex items-start justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                              {FLEET_JENIS_LABEL[event.jenis]} · FO {event.freight_order}
-                            </p>
-                            <p className="text-[10px] leading-snug text-muted-foreground">
-                              {event.tanggal !== date ? `${formatDateShort(event.tanggal)} · ` : ""}
-                              {event.alasan || event.note || "Tanpa catatan"}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void endFleet(event)}
-                            disabled={fleetBusy}
-                            className="shrink-0 text-[11px] font-semibold text-foreground underline underline-offset-4 disabled:opacity-50"
-                          >
-                            {event.jenis === "menginap" ? "Lanjut jalan" : "Sudah beres"}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {openFoList.length > 1 && (
-                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Pilih FO">
-                      {openFoList.map((fo) => {
-                        const key = `${fo.tanggal}|${fo.freight_order}`
-                        const active =
-                          selectedFo?.freight_order === fo.freight_order &&
-                          selectedFo?.tanggal === fo.tanggal
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => setFleetFoKey(key)}
-                            className={cn(
-                              "h-7 rounded-md border px-2 text-[11px] font-medium transition-colors",
-                              active
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border bg-background text-muted-foreground",
-                            )}
-                          >
-                            FO {fo.freight_order} · {fo.sisa} toko
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
-
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    Pakai ini kalau mobil rusak atau harus menginap. Semua sisa toko di FO ini ikut
-                    tertunda, tidak perlu klik satu-satu.
-                  </p>
-
-                  <Input
-                    value={fleetNote}
-                    onChange={(event) => setFleetNote(event.target.value)}
-                    placeholder="Contoh: ban dalam pecah, tunggu tambal"
-                    maxLength={500}
-                    className="h-9 text-sm"
-                  />
-
-                  <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-9 flex-1 text-xs"
-                      onClick={() => void startFleet("kendala_armada")}
-                      disabled={fleetBusy || !selectedFo}
-                    >
-                      <Truck className="h-3.5 w-3.5" />
-                      Kendala armada
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-9 flex-1 text-xs"
-                      onClick={() => void startFleet("menginap")}
-                      disabled={fleetBusy || !selectedFo}
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      Mobil menginap
-                    </Button>
-                  </div>
-
-                  {selectedFo && (
-                    <p className="text-[10px] leading-snug text-muted-foreground">
-                      Berlaku untuk FO {selectedFo.freight_order} · {selectedFo.sisa} toko sisa.
-                    </p>
-                  )}
-                </div>
+                <DriverFleetPanel
+                  fleet={fleet}
+                  date={date}
+                  openFoList={openFoList}
+                  selectedFo={selectedFo}
+                  note={fleetNote}
+                  busy={fleetBusy}
+                  onNote={setFleetNote}
+                  onSelectFo={setFleetFoKey}
+                  onStart={(jenis) => void startFleet(jenis)}
+                  onEnd={(event) => void endFleet(event)}
+                />
               )}
             </div>
           )}
@@ -1265,143 +1215,27 @@ function TaskCard({
         </div>
 
         {skrOpen && (
-          <div className="mt-3 space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-[13px] font-semibold">Selesai dengan catatan SKR</p>
-                <p className="text-[11px] text-muted-foreground">
-                  Barang diterima, tapi ada karton yang diretur.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onCancelSkr}
-                className="shrink-0 text-[11px] text-muted-foreground underline underline-offset-4"
-              >
-                Tutup
-              </button>
-            </div>
-
-            <Input
-              value={skrNote}
-              onChange={(event) => onSkrNote(event.target.value)}
-              placeholder="Contoh: 2 karton retur, 1 dus penyok"
-              maxLength={500}
-              className="h-9 text-sm"
-            />
-
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                className="h-10 flex-1 text-sm"
-                onClick={onSubmitSkr}
-                disabled={busy || skrNote.trim().length < 3}
-              >
-                Simpan selesai + SKR
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-10 text-sm"
-                onClick={onCancelSkr}
-              >
-                Batal
-              </Button>
-            </div>
-          </div>
+          <DriverSkrPanel
+            note={skrNote}
+            busy={busy}
+            onNote={onSkrNote}
+            onSubmit={onSubmitSkr}
+            onClose={onCancelSkr}
+          />
         )}
 
         {failOpen && (
-          <div className="mt-3 space-y-2.5 rounded-lg border bg-muted/30 p-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-[13px] font-semibold">Kendala di toko ini</p>
-                <p className="text-[11px] text-muted-foreground">
-                  Level DO. Toko batal dikirim, atau barang retur sebagian (SKR).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onCancelFail}
-                className="shrink-0 text-[11px] text-muted-foreground underline underline-offset-4"
-              >
-                Tutup
-              </button>
-            </div>
-
-            {canComplete ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="h-9 w-full justify-start gap-2 border-amber-500/40 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-400"
-                onClick={() => {
-                  onCancelFail()
-                  onOpenSkr()
-                }}
-                disabled={disabled}
-              >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                SKR sebagian · barang diretur, toko tetap selesai
-              </Button>
-            ) : (
-              <p className="rounded-md border border-border bg-background px-2.5 py-2 text-[10px] leading-snug text-muted-foreground">
-                SKR sebagian bisa dicatat setelah bukti screenshot WhatsApp terkirim.
-              </p>
-            )}
-
-            <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              Atau toko batal dikirim
-            </p>
-
-            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Alasan gagal">
-              {FAILURE_REASONS.map((reason) => {
-                const active = failReason === reason
-                return (
-                  <button
-                    key={reason}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onFailReason(reason)}
-                    className={cn(
-                      "h-9 rounded-md border px-2 text-xs font-medium transition-colors",
-                      active
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-background text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {FAILURE_REASON_LABEL[reason]}
-                  </button>
-                )
-              })}
-            </div>
-
-            <Input
-              value={failNote}
-              onChange={(event) => onFailNote(event.target.value)}
-              placeholder="Catatan tambahan (opsional)"
-              maxLength={500}
-              className="h-9 text-sm"
-            />
-
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                className="h-10 flex-1 text-sm"
-                onClick={onSubmitFail}
-                disabled={busy}
-              >
-                Simpan kendala
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-10 text-sm"
-                onClick={onCancelFail}
-              >
-                Batal
-              </Button>
-            </div>
-          </div>
+          <DriverFailPanel
+            canComplete={canComplete}
+            busy={busy}
+            reason={failReason}
+            note={failNote}
+            onReason={onFailReason}
+            onNote={onFailNote}
+            onSubmit={onSubmitFail}
+            onClose={onCancelFail}
+            onOpenSkr={onOpenSkr}
+          />
         )}
         </div>
       )}
