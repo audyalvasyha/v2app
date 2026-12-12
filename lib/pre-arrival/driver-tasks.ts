@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 import { isMissingPreArrivalTable } from "./db"
+import { readAppSetting } from "./settings"
 import type { DriverTask, PreArrivalFleetEvent } from "./types"
 
 /**
@@ -49,15 +50,26 @@ export async function loadDriverTasks(
 ): Promise<DriverTasksResult> {
   const carryFrom = shiftDate(date, -CARRY_OVER_DAYS)
 
+  // Default mati: admin menyalakan carry-over dari dashboard. Selama masa
+  // percobaan sisa FO hari sebelumnya bisa ratusan dan membuat total toko
+  // hari ini terlihat membengkak.
+  const carryOver = await readAppSetting(admin, "driver_carry_over")
+
   function buildTaskQuery(columns: string) {
-    return admin
+    const scoped = admin
       .from("pre_arrival_tasks")
       .select(columns)
       .eq("driver_id", driver.id)
       .eq("name_status", "ok")
-      // Carry-over: sisa toko dari FO hari sebelumnya ikut tampil hari ini.
-      .gte("tanggal", carryFrom)
-      .or(`tanggal.eq.${date},and(tanggal.lt.${date},status.in.(belum,wa_dibuka,terkirim))`)
+
+    // Carry-over: sisa toko dari FO hari sebelumnya ikut tampil hari ini.
+    const filtered = carryOver
+      ? scoped
+          .gte("tanggal", carryFrom)
+          .or(`tanggal.eq.${date},and(tanggal.lt.${date},status.in.(belum,wa_dibuka,terkirim))`)
+      : scoped.eq("tanggal", date)
+
+    return filtered
       .order("tanggal", { ascending: true })
       .order("freight_order", { ascending: true })
       .order("urutan", { ascending: true })

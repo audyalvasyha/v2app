@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
-import { FileSpreadsheet, ListChecks, ShieldAlert, Users } from "lucide-react"
+import { FileSpreadsheet, ListChecks, Settings, ShieldAlert, Users } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -22,8 +22,9 @@ import { supabase } from "@/utils/supabase"
 import { ImportPanel } from "@/components/pre-arrival/import-panel"
 import { MonitorPanel } from "@/components/pre-arrival/monitor-panel"
 import { DriversPanel } from "@/components/pre-arrival/drivers-panel"
+import { SettingsPanel } from "@/components/pre-arrival/settings-panel"
 
-type TabKey = "import" | "monitor" | "drivers"
+type TabKey = "import" | "monitor" | "drivers" | "settings"
 
 const EMPTY_SUMMARY: PreArrivalTaskSummary = {
   total: 0,
@@ -207,6 +208,9 @@ export function PreArrivalAdmin() {
                 <TabsTrigger value="drivers" className="gap-1.5 px-3 text-xs sm:text-sm">
                   <Users className="h-3.5 w-3.5" /> Driver
                 </TabsTrigger>
+                <TabsTrigger value="settings" className="gap-1.5 px-3 text-xs sm:text-sm">
+                  <Settings className="h-3.5 w-3.5" /> Pengaturan
+                </TabsTrigger>
               </TabsList>
 
               <TabsContent value="import" className="mt-3">
@@ -240,6 +244,10 @@ export function PreArrivalAdmin() {
                   loading={loadingDrivers}
                   onRefresh={() => void loadDrivers()}
                 />
+              </TabsContent>
+
+              <TabsContent value="settings" className="mt-3">
+                <SettingsPanel token={token} />
               </TabsContent>
             </Tabs>
           </div>
