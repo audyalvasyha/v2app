@@ -171,6 +171,8 @@ export function DriverHome({
   const [failReason, setFailReason] = useState<PreArrivalFailureReason>("toko_tutup")
   const [failNote, setFailNote] = useState("")
   const [query, setQuery] = useState("")
+  // Sisa hari sebelumnya disembunyikan di balik satu tombol (lihat carryTasks).
+  const [carryOpen, setCarryOpen] = useState(false)
   // Kartu yang sedang dibuka. Default: toko pertama yang belum selesai,
   // supaya driver langsung melihat aksi berikutnya tanpa membuka apa pun.
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -223,23 +225,35 @@ export function DriverHome({
     void loadTasks()
   }, [loadTasks, initial, date])
 
+  // Layar utama hanya menghitung tugas bertanggal hari yang dipilih. Sisa FO
+  // hari sebelumnya dipisah: selama masa percobaan jumlahnya bisa ratusan dan
+  // membuat total toko hari ini terlihat membengkak.
+  const todayTasks = useMemo(
+    () => tasks.filter((task) => task.tanggal === date),
+    [tasks, date],
+  )
+  const carryTasks = useMemo(
+    () => tasks.filter((task) => task.tanggal !== date && !isFinished(task)),
+    [tasks, date],
+  )
+
   // Urutan kerja: toko yang belum tuntas di atas sesuai urutan kunjungan,
   // toko yang sudah selesai/gagal dikumpulkan di bawah.
   const openTasks = useMemo(
     () =>
-      tasks
+      todayTasks
         .filter((task) => !isFinished(task))
         .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
-    [tasks],
+    [todayTasks],
   )
   // “Sudah diproses” hanya selesai/gagal; toko yang dibatalkan admin punya
   // bagiannya sendiri supaya tidak tampil dua kali.
   const doneTasks = useMemo(
     () =>
-      tasks
+      todayTasks
         .filter((task) => task.status === "selesai" || task.status === "gagal")
         .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
-    [tasks],
+    [todayTasks],
   )
 
   const filteredOpen = useMemo(() => {
@@ -266,10 +280,10 @@ export function DriverHome({
 
   const cancelledTasks = useMemo(
     () =>
-      tasks
+      todayTasks
         .filter((task) => task.status === "dibatalkan")
         .sort((a, b) => a.urutan - b.urutan || a.customer_name.localeCompare(b.customer_name)),
-    [tasks],
+    [todayTasks],
   )
 
   const filteredCancelled = useMemo(() => {
@@ -301,14 +315,14 @@ export function DriverHome({
     let done = 0
     let failed = 0
     let cancelled = 0
-    for (const task of tasks) {
+    for (const task of todayTasks) {
       if (task.status === "selesai") done++
       else if (task.status === "gagal") failed++
       else if (task.status === "dibatalkan") cancelled++
     }
-    const active = tasks.length - cancelled
+    const active = todayTasks.length - cancelled
     return { total: active, done, failed, cancelled, open: active - done - failed }
-  }, [tasks])
+  }, [todayTasks])
 
   const progressPct = counts.total === 0 ? 0 : Math.round((counts.done / counts.total) * 100)
   const isToday = date === todayWib()
@@ -565,6 +579,50 @@ export function DriverHome({
     }
   }
 
+  /**
+   * Satu tempat yang merender kartu toko. Dipakai daftar hari ini dan daftar
+   * sisa hari sebelumnya, supaya semua aksi (WA, bukti, selesai, kendala)
+   * hanya ditulis satu kali.
+   */
+  function renderTaskCards(list: DriverTask[], carry = false) {
+    return list.map((task, index) => {
+      const openIndex = openTasks.findIndex((item) => item.id === task.id)
+      return (
+        <TaskCard
+          key={task.id}
+          task={task}
+          order={stepNumber(task, openIndex < 0 ? index : openIndex)}
+          isNext={!carry && openIndex === 0}
+          expanded={expandedId === task.id || autoExpandId === task.id}
+          onToggle={() =>
+            setExpandedId((current) => (current === task.id ? null : task.id))
+          }
+          busy={busyId === task.id}
+          uploading={uploadingId === task.id}
+          failOpen={failTaskId === task.id}
+          failReason={failReason}
+          failNote={failNote}
+          carryLabel={task.tanggal !== date ? formatDateShort(task.tanggal) : null}
+          fleetLabel={fleetByFo.get(`${task.tanggal}|${task.freight_order}`) ?? null}
+          skrOpen={skrTaskId === task.id}
+          skrNote={skrNote}
+          onWa={() => void handleWa(task)}
+          onUpload={(file) => void handleUpload(task, file)}
+          onComplete={() => void handleComplete(task)}
+          onOpenSkr={() => openSkr(task)}
+          onCancelSkr={() => setSkrTaskId(null)}
+          onSkrNote={setSkrNote}
+          onSubmitSkr={() => void submitSkr()}
+          onOpenFail={() => openFail(task)}
+          onCancelFail={() => setFailTaskId(null)}
+          onFailReason={setFailReason}
+          onFailNote={setFailNote}
+          onSubmitFail={() => void submitFail()}
+        />
+      )
+    })
+  }
+
   const initialLetter = (driver?.nama ?? "D").trim().charAt(0).toUpperCase() || "D"
 
   return (
@@ -697,7 +755,7 @@ export function DriverHome({
 
           {/* Pencarian menempel di header: daftar panjang tetap bisa dicari
               tanpa menggeser ke atas dulu. */}
-          {!loading && !error && tasks.length > 6 && (
+          {!loading && !error && todayTasks.length > 6 && (
             <div className="relative mt-2">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -854,48 +912,7 @@ export function DriverHome({
                     </Button>
                   </div>
                 ) : (
-                  <ul className="space-y-2">
-                    {filteredOpen.map((task) => {
-                      const index = openTasks.findIndex((item) => item.id === task.id)
-                      return (
-                        <TaskCard
-                          key={task.id}
-                          task={task}
-                          order={stepNumber(task, index < 0 ? 0 : index)}
-                          isNext={index === 0}
-                          expanded={expandedId === task.id || autoExpandId === task.id}
-                          onToggle={() =>
-                            setExpandedId((current) => (current === task.id ? null : task.id))
-                          }
-                          busy={busyId === task.id}
-                          uploading={uploadingId === task.id}
-                          failOpen={failTaskId === task.id}
-                          failReason={failReason}
-                          failNote={failNote}
-                          carryLabel={
-                            task.tanggal !== date ? formatDateShort(task.tanggal) : null
-                          }
-                          fleetLabel={
-                            fleetByFo.get(`${task.tanggal}|${task.freight_order}`) ?? null
-                          }
-                          skrOpen={skrTaskId === task.id}
-                          skrNote={skrNote}
-                          onWa={() => void handleWa(task)}
-                          onUpload={(file) => void handleUpload(task, file)}
-                          onComplete={() => void handleComplete(task)}
-                          onOpenSkr={() => openSkr(task)}
-                          onCancelSkr={() => setSkrTaskId(null)}
-                          onSkrNote={setSkrNote}
-                          onSubmitSkr={() => void submitSkr()}
-                          onOpenFail={() => openFail(task)}
-                          onCancelFail={() => setFailTaskId(null)}
-                          onFailReason={setFailReason}
-                          onFailNote={setFailNote}
-                          onSubmitFail={() => void submitFail()}
-                        />
-                      )
-                    })}
-                  </ul>
+                  <ul className="space-y-2">{renderTaskCards(filteredOpen)}</ul>
                 )}
               </section>
             )}
@@ -925,6 +942,37 @@ export function DriverHome({
                     </li>
                   ))}
                 </ul>
+              </section>
+            )}
+
+            {/* Sisa FO hari sebelumnya: tetap bisa dibuka, tapi terpisah supaya
+                total toko hari ini tidak ikut membengkak. */}
+            {carryTasks.length > 0 && (
+              <section className="space-y-2" aria-label="Sisa toko hari sebelumnya">
+                <button
+                  type="button"
+                  onClick={() => setCarryOpen((value) => !value)}
+                  aria-expanded={carryOpen}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-2 text-left"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                    <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      Sisa hari sebelumnya · {carryTasks.length} toko
+                    </span>
+                  </span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+                      carryOpen && "rotate-180",
+                    )}
+                  />
+                </button>
+
+                {carryOpen && (
+                  <ul className="space-y-2">{renderTaskCards(carryTasks, true)}</ul>
+                )}
               </section>
             )}
 
