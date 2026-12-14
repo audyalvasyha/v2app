@@ -350,7 +350,11 @@ Bucket R2 harus mengizinkan CORS untuk upload langsung dari browser:
 method `PUT, GET, HEAD`, allowed headers `*`, dan origin domain aplikasi
 (atau `*` karena akses file tetap memakai presigned URL berumur pendek).
 Tanpa CORS, upload gagal dengan pesan `Failed to fetch` walaupun URL
-presigned-nya valid, karena preflight `OPTIONS` ditolak R2.
+presigned-nya valid, karena preflight `OPTIONS` ditolak R2. Tambahkan origin
+domain yang benar-benar dibuka user. Preview Vercel berganti hostname setiap
+deploy, jadi `https://*.vercel.app` dipakai supaya upload langsung dari
+browser tetap jalan tanpa mengubah CORS tiap deploy. Kalau dashboard menolak
+wildcard, ganti entri itu dengan `*`.
 
 Pasang sekali dengan skrip (Node 20+):
 
@@ -370,6 +374,7 @@ CORS Policy:
       "https://www.transportbaganbatu.com",
       "https://driver.transportbaganbatu.com",
       "https://skr.transportbaganbatu.com",
+      "https://*.vercel.app",
       "http://localhost:3000"
     ],
     "AllowedMethods": ["GET", "PUT", "HEAD"],

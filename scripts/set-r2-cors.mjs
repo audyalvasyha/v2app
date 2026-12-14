@@ -43,6 +43,9 @@ const DEFAULT_ORIGINS = [
   "https://www.transportbaganbatu.com",
   "https://driver.transportbaganbatu.com",
   "https://skr.transportbaganbatu.com",
+  // Preview Vercel dapat hostname baru tiap deploy; satu wildcard menutup
+  // semuanya tanpa harus menambah origin tiap kali deploy.
+  "https://*.vercel.app",
   "http://localhost:3000",
 ]
 
