@@ -3,11 +3,11 @@ import { NextResponse, type NextRequest } from "next/server"
 /**
  * Rewriting subdomain untuk sub-app import SKR.
  *
- * skr.transportbaganbatu.com  →  /skr/input (halaman login + upload CSV)
+ * skr.transportbaganbatu.com/  →  pindah ke /skr/input (halaman login + upload CSV)
  * transportbaganbatu.com / www / localhost → dashboard utama, tak tersentuh.
  *
- * Middleware ini tidak mengubah URL yang terlihat user: address bar tetap
- * skr.transportbaganbatu.com, sementara kontennya dari /skr/input.
+ * Middleware ini hanya memindahkan alamat root subdomain; alamat di address
+ * bar ikut berubah ke /skr/input.
  */
 export function middleware(request: NextRequest) {
     const host = request.headers.get("host") ?? ""
@@ -32,13 +32,16 @@ export function middleware(request: NextRequest) {
 
     if (bare === "skr.transportbaganbatu.com") {
         const { pathname, search } = request.nextUrl
-        // Sudah di dalam /skr/* biarkan lewat (aset, dsb.)
+        // Sudah di dalam /skr/* biarkan lewat (aset, halaman import, dsb.)
         if (pathname.startsWith("/skr")) return NextResponse.next()
 
+        // Root subdomain diarahkan (bukan di-rewrite). Rewrite ke halaman
+        // statis sempat menyajikan 404 dari cache CDN walau halamannya ada,
+        // jadi alamat di address bar sekarang ikut pindah ke /skr/input.
         const url = request.nextUrl.clone()
-        url.pathname = `/skr/input${pathname === "/" ? "" : pathname}`
+        url.pathname = "/skr/input"
         url.search = search
-        return NextResponse.rewrite(url)
+        return NextResponse.redirect(url, 307)
     }
 
     return NextResponse.next()
