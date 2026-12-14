@@ -122,19 +122,16 @@ export async function POST(request: Request) {
     )
   }
 
-  let body: Record<string, unknown>
-  try {
-    body = (await request.json()) as Record<string, unknown>
-  } catch {
-    return fail("Body harus berupa JSON.")
-  }
-
   const client = getClient(config)
 
   // Jalur cadangan: browser tidak selalu bisa memanggil R2 langsung (bucket
   // tanpa CORS, atau jaringan kantor yang memblokir domain R2). Untuk file
   // kecil, browser mengirim file ke route ini dan server yang meneruskan.
-  if ((request.headers.get("content-type") ?? "").startsWith("multipart/form-data")) {
+  //
+  // Cek ini wajib SEBELUM request.json(): body multipart tidak bisa dibaca
+  // sebagai JSON, dan request.json() menandai body sebagai sudah dipakai
+  // sehingga request.formData() di bawahnya ikut gagal.
+  if ((request.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data")) {
     try {
       const form = await request.formData()
       const file = form.get("file")
@@ -164,6 +161,13 @@ export async function POST(request: Request) {
       console.error("[attachments] proxy upload failed:", error)
       return fail("Gagal upload lampiran lewat server. Coba lagi sebentar.", 502)
     }
+  }
+
+  let body: Record<string, unknown>
+  try {
+    body = (await request.json()) as Record<string, unknown>
+  } catch {
+    return fail("Body harus berupa JSON.")
   }
 
   const action = body.action
