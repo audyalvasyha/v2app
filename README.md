@@ -32,10 +32,11 @@ terdaftar yang bisa mengakses:
   tidak dikenal dianggap terbatas. Isi `full_name` supaya sidebar dan atribusi
   Complaint Board menampilkan nama orang, bukan email. Jalankan
   `supabase/sql/user_roles.sql` untuk membuat RPC `app_user_names` yang dipakai
-  lintas user. Tabel peran lama sudah tidak dipakai dan boleh dihapus. Jalankan
-  ulang `supabase/sql/auth_lockdown.sql`, `supabase/sql/tasks.sql`,
-  `supabase/sql/skr_upload.sql`, lalu jalankan `supabase/sql/user_roles.sql`
-  di SQL Editor supaya helper RLS dan RPC membaca peran dari `public.users`.
+  lintas user. Tabel peran lama sudah tidak dipakai dan boleh dihapus. Setelah
+  beralih ke `public.users`, jalankan `supabase/sql/user_roles.sql` lebih
+  dulu, lalu `supabase/sql/auth_lockdown.sql`, `supabase/sql/tasks.sql`, dan
+  `supabase/sql/skr_upload.sql` di SQL Editor supaya helper RLS dan RPC
+  membaca peran dari `public.users`.
 - **Penting — matikan pendaftaran mandiri**: Authentication → Sign In /
   Providers → Email → matikan "Allow new users to sign up", supaya orang luar
   tidak bisa membuat akun sendiri dan lolos sebagai user terdaftar.
@@ -497,9 +498,9 @@ gantinya.
 ### Import harian (upsert)
 
 Sidik jari baris = `delivery_number + pod_date + skr_base_unit + skr_sales_unit +
-skr_value` (unique index). RPC `upsert_skr_detail(jsonb)` — **hanya admin
-utama** (dicek ulang di dalam fungsi, bukan cuma di UI), dipanggil dari
-halaman import yang sudah login:
+skr_value` (unique index). RPC `upsert_skr_detail(jsonb)` — **hanya Super
+Admin dan Supervisor** (dicek ulang di dalam fungsi, bukan cuma di UI),
+dipanggil dari halaman import yang sudah login:
 
 - kombinasi sudah ada → baris ditimpa dengan nilai CSV terbaru
 - kombinasi baru → baris ditambah

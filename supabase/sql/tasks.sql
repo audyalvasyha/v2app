@@ -110,38 +110,16 @@ create policy tasks_insert on public.tasks for insert to authenticated with chec
 
 create policy tasks_update on public.tasks for update to authenticated using (true) with check (true);
 
--- Helper admin untuk policy delete. Disalin dari is_app_admin() supaya
--- tasks.sql tetap bisa dijalankan mandiri sebelum auth_lockdown.sql.
--- Peran dibaca dari public.users (Super Admin & Supervisor).
+-- Helper admin untuk policy delete. Peran dibaca lewat app_user_role()
+-- (user_roles.sql) — Super Admin & Supervisor.
 create or replace function public.is_task_admin()
 returns boolean
-language plpgsql
+language sql
 stable
 security definer
 set search_path = public
 as $$
-declare
-  v_email text := lower(btrim(coalesce(auth.jwt() ->> 'email', '')));
-  v_role  text;
-begin
-  if v_email = '' then
-    return false;
-  end if;
-
-  if to_regclass('public.users') is not null then
-    select lower(btrim(coalesce(u.role, '')))
-      into v_role
-      from public.users u
-     where lower(btrim(u.email)) = v_email
-     limit 1;
-
-    if found then
-      return v_role in ('super admin', 'supervisor');
-    end if;
-  end if;
-
-  return v_email = lower('audyal.vasyah@pekanbaru-dr.com');
-end;
+  select public.app_user_role() in ('super_admin', 'supervisor')
 $$;
 
 revoke all on function public.is_task_admin() from public, anon;

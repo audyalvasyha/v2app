@@ -29,8 +29,12 @@ export async function lookupUserRole(
     const normalizedEmail = (email ?? "").trim().toLowerCase()
     if (!normalizedEmail) return { role: "terbatas", displayName: null }
 
+    const fallback = (): UserRoleInfo => ({
+        role: roleForUser(normalizedEmail, null),
+        displayName: null,
+    })
     const admin = client ?? getSupabaseAdmin()
-    if (!admin) return { role: roleForUser(normalizedEmail, null), displayName: null }
+    if (!admin) return fallback()
 
     try {
         // `ilike` supaya email di tabel yang hurufnya beda tetap ketemu;
@@ -41,12 +45,12 @@ export async function lookupUserRole(
             .select("email,role,full_name")
             .ilike("email", normalizedEmail)
             .limit(50)
-        if (error) return { role: roleForUser(normalizedEmail, null), displayName: null }
+        if (error) return fallback()
 
         const row = ((data ?? []) as UserRow[]).find(
             (item) => String(item.email ?? "").trim().toLowerCase() === normalizedEmail,
         )
-        if (!row) return { role: roleForUser(normalizedEmail, null), displayName: null }
+        if (!row) return fallback()
 
         const displayName = String(row.full_name ?? "").trim() || null
         return {
@@ -54,6 +58,6 @@ export async function lookupUserRole(
             displayName,
         }
     } catch {
-        return { role: roleForUser(normalizedEmail, null), displayName: null }
+        return fallback()
     }
 }

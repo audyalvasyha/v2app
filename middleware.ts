@@ -32,6 +32,9 @@ export function middleware(request: NextRequest) {
 
     if (bare === "skr.transportbaganbatu.com") {
         const { pathname, search } = request.nextUrl
+        // API tetap dilayani apa adanya: halaman import memanggil
+        // /api/me/role untuk membaca peran user yang login.
+        if (pathname.startsWith("/api")) return NextResponse.next()
         // Sudah di dalam /skr/* biarkan lewat (aset, halaman import, dsb.)
         if (pathname.startsWith("/skr")) return NextResponse.next()
 

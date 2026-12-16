@@ -61,42 +61,16 @@ alter table public.skr_detail           enable row level security;
 alter table public.customers            enable row level security;
 
 -- Helper peran untuk RLS. Menu saja tidak cukup: user terbatas yang
--- memegang JWT tetap bisa memanggil PostgREST/AI langsung. Samakan dengan
--- lib/roles.ts: data bengkel/biaya dibuka untuk Super Admin & Supervisor.
+-- memegang JWT tetap bisa memanggil PostgREST/AI langsung. Peran dibaca
+-- lewat app_user_role() (user_roles.sql) — Super Admin & Supervisor.
 create or replace function public.is_app_admin()
 returns boolean
-language plpgsql
+language sql
 stable
 security definer
 set search_path = public
 as $$
-declare
-  -- Jangan beri nama variabel ini `email`: PL/pgSQL menganggapnya bentrok
-  -- dengan kolom users.email saat query di bawah dijalankan, dan fungsi
-  -- gagal dengan "column reference email is ambiguous".
-  v_email text := lower(btrim(coalesce(auth.jwt() ->> 'email', '')));
-  v_role  text;
-begin
-  if v_email = '' then
-    return false;
-  end if;
-
-  -- Sumber peran: public.users.role (lihat lib/roles.ts).
-  if to_regclass('public.users') is not null then
-    select lower(btrim(coalesce(u.role, '')))
-      into v_role
-      from public.users u
-     where lower(btrim(u.email)) = v_email
-     limit 1;
-
-    if found then
-      return v_role in ('super admin', 'supervisor');
-    end if;
-  end if;
-
-  -- Baris peran tidak ada: hanya admin utama yang tetap dianggap admin.
-  return v_email = lower('audyal.vasyah@pekanbaru-dr.com');
-end;
+  select public.app_user_role() in ('super_admin', 'supervisor')
 $$;
 
 revoke all on function public.is_app_admin() from public, anon;

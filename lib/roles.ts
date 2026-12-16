@@ -21,13 +21,6 @@ export type AppRole = "super_admin" | "supervisor" | "field_koordinator" | "terb
 /** Admin utama — dipakai sebagai penerima default reminder & fallback saat data peran gagal dibaca. */
 export const PRIMARY_ADMIN_EMAIL = "audyal.vasyah@pekanbaru-dr.com"
 
-export const ROLE_LABEL: Record<AppRole, string> = {
-    super_admin: "Super Admin",
-    supervisor: "Supervisor",
-    field_koordinator: "Field Koordinator",
-    terbatas: "Terbatas",
-}
-
 export const ALL_VIEWS: readonly View[] = [
     "dashboard",
     "tugas",

@@ -48,12 +48,9 @@ security definer
 set search_path = public
 as $$
 declare
-  v_inserted   bigint;
-  v_updated    bigint;
-  v_dupes      bigint;
-  v_email      text;
-  v_role       text;
-  v_role_found boolean := false;
+  v_inserted bigint;
+  v_updated  bigint;
+  v_dupes    bigint;
 begin
   -- Hanya user yang sudah login lewat Supabase Auth yang boleh menjalankan.
   if auth.uid() is null then
@@ -62,23 +59,9 @@ begin
 
   -- Import SKR mengubah data operasional seluruh armada. Jangan hanya
   -- mengandalkan menu UI: siapa pun yang memegang JWT authenticated bisa
-  -- memanggil RPC ini langsung lewat PostgREST. Peran dibaca dari
-  -- public.users (sama dengan lib/roles.ts): Super Admin & Supervisor.
-  v_email := lower(btrim(coalesce(auth.jwt() ->> 'email', '')));
-  if to_regclass('public.users') is not null then
-    select lower(btrim(coalesce(u.role, '')))
-      into v_role
-      from public.users u
-     where lower(btrim(u.email)) = v_email
-     limit 1;
-    v_role_found := found;
-  end if;
-
-  if v_role_found then
-    if v_role not in ('super admin', 'supervisor') then
-      raise exception 'Hanya admin yang boleh import SKR' using errcode = '42501';
-    end if;
-  elsif v_email <> lower('audyal.vasyah@pekanbaru-dr.com') then
+  -- memanggil RPC ini langsung lewat PostgREST. Peran dibaca lewat
+  -- app_user_role() (user_roles.sql): Super Admin & Supervisor.
+  if public.app_user_role() not in ('super_admin', 'supervisor') then
     raise exception 'Hanya admin yang boleh import SKR' using errcode = '42501';
   end if;
 
