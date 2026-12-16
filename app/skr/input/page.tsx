@@ -14,7 +14,8 @@ import { toast } from "sonner"
 import { parseSkrCsv, SKR_CSV_TEMPLATE, type SkrCsvRow } from "@/lib/skr-csv"
 import { dedupSkrRows } from "@/lib/skr-dedup"
 import { formatQty } from "@/lib/skr-status"
-import { roleForUser } from "@/lib/roles"
+import { isAdminRole } from "@/lib/roles"
+import { fetchSessionRole } from "@/lib/roles-client"
 import { usePageTitle } from "@/hooks/use-page-title"
 
 export default function SkrInputPage() {
@@ -67,20 +68,11 @@ export default function SkrInputPage() {
         setRoleChecked(false)
         void (async () => {
             try {
-                const { data, error } = await supabase
-                    .from("app_users")
-                    .select("role,display_name")
-                    .eq("email", email)
-                    .limit(1)
+                // Peran & nama dibaca server dari `public.users`.
+                const info = await fetchSessionRole()
                 if (cancelled) return
-                if (error) {
-                    // Fail-closed, kecuali admin utama tanpa baris app_users.
-                    setIsAdmin(roleForUser(email, null) === "admin")
-                    setDisplayName(null)
-                    return
-                }
-                setIsAdmin(roleForUser(email, data?.[0]?.role) === "admin")
-                setDisplayName(String(data?.[0]?.display_name ?? "").trim() || null)
+                setIsAdmin(isAdminRole(info.role))
+                setDisplayName(info.displayName)
             } catch {
                 if (!cancelled) {
                     setIsAdmin(false)

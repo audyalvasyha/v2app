@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server"
 import { requireUserClient } from "@/lib/ai/user-client"
+import { canView } from "@/lib/roles"
+import { lookupUserRole } from "@/lib/roles-server"
 import {
   clearMemories,
   deleteMemory,
@@ -25,10 +27,29 @@ import {
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
+/** Semua operasi memori ikut menu Analisa — khusus Super Admin. */
+async function authorizeAnalisa(request: Request) {
+  const auth = await requireUserClient(request)
+  if (!auth.ok) return { ok: false as const, response: auth.response }
+
+  const { role } = await lookupUserRole(auth.value.email ?? "")
+  if (!canView(role, "analisa")) {
+    return {
+      ok: false as const,
+      response: NextResponse.json(
+        { error: "Menu Analisa hanya untuk Super Admin." },
+        { status: 403 },
+      ),
+    }
+  }
+  return { ok: true as const, auth }
+}
+
 /** Daftar memori milik user yang sedang login. */
 export async function GET(request: Request) {
-  const auth = await requireUserClient(request)
-  if (!auth.ok) return auth.response
+  const access = await authorizeAnalisa(request)
+  if (!access.ok) return access.response
+  const auth = access.auth
 
   const snapshot = await loadMemories(auth.value.client)
   // `available: false` berarti tabel ai_memory belum ada. Itu bukan
@@ -39,8 +60,9 @@ export async function GET(request: Request) {
 
 /** Tambah satu memori manual (ditulis user sendiri, bukan hasil ekstraksi). */
 export async function POST(request: Request) {
-  const auth = await requireUserClient(request)
-  if (!auth.ok) return auth.response
+  const access = await authorizeAnalisa(request)
+  if (!access.ok) return access.response
+  const auth = access.auth
 
   let content: unknown
   try {
@@ -80,8 +102,9 @@ export async function POST(request: Request) {
  * tidak perlu cek user_id manual di sini.
  */
 export async function DELETE(request: Request) {
-  const auth = await requireUserClient(request)
-  if (!auth.ok) return auth.response
+  const access = await authorizeAnalisa(request)
+  if (!access.ok) return access.response
+  const auth = access.auth
 
   const params = new URL(request.url).searchParams
 

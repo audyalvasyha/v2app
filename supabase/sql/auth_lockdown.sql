@@ -5,8 +5,8 @@
 --  Selama policy SELECT terbuka untuk anon, orang luar tetap bisa menarik
 --  data langsung lewat API meskipun halaman sudah di balik login. Script ini
 --  memindahkan hak baca dari role `anon` ke `authenticated`, lalu membatasi
---  equipment/biaya ke admin utama; data operasional SKR/outbound/customers
---  tetap terbuka untuk user login yang berperan terbatas.
+--  equipment/biaya ke Super Admin & Supervisor; data operasional
+--  SKR/outbound/customers tetap terbuka untuk user login yang berperan terbatas.
 --
 --  SEBELUM menjalankan, siapkan dua hal:
 --  1. SUPABASE_SERVICE_ROLE_KEY di Vercel (dan .env.local untuk tes lokal).
@@ -62,7 +62,7 @@ alter table public.customers            enable row level security;
 
 -- Helper peran untuk RLS. Menu saja tidak cukup: user terbatas yang
 -- memegang JWT tetap bisa memanggil PostgREST/AI langsung. Samakan dengan
--- lib/roles.ts: hanya admin utama yang membuka data bengkel/biaya.
+-- lib/roles.ts: data bengkel/biaya dibuka untuk Super Admin & Supervisor.
 create or replace function public.is_app_admin()
 returns boolean
 language plpgsql
@@ -72,28 +72,30 @@ set search_path = public
 as $$
 declare
   -- Jangan beri nama variabel ini `email`: PL/pgSQL menganggapnya bentrok
-  -- dengan kolom app_users.email saat query di bawah dijalankan, dan fungsi
-  -- gagal dengan "column reference email is ambiguous". Dampaknya seluruh
-  -- SELECT admin ditolak RLS.
-  v_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
+  -- dengan kolom users.email saat query di bawah dijalankan, dan fungsi
+  -- gagal dengan "column reference email is ambiguous".
+  v_email text := lower(btrim(coalesce(auth.jwt() ->> 'email', '')));
+  v_role  text;
 begin
-  if v_email <> lower('audyal.vasyah@pekanbaru-dr.com') then
+  if v_email = '' then
     return false;
   end if;
 
-  -- Samakan dengan roleForUser(): admin utama tanpa baris tetap admin,
-  -- tetapi baris eksplisit `terbatas` harus menurunkan akses RLS juga.
-  if to_regclass('public.app_users') is null then
-    return true;
+  -- Sumber peran: public.users.role (lihat lib/roles.ts).
+  if to_regclass('public.users') is not null then
+    select lower(btrim(coalesce(u.role, '')))
+      into v_role
+      from public.users u
+     where lower(btrim(u.email)) = v_email
+     limit 1;
+
+    if found then
+      return v_role in ('super admin', 'supervisor');
+    end if;
   end if;
 
-  return coalesce(
-    (select u.role = 'admin'
-       from public.app_users u
-      where lower(u.email) = v_email
-      limit 1),
-    true
-  );
+  -- Baris peran tidak ada: hanya admin utama yang tetap dianggap admin.
+  return v_email = lower('audyal.vasyah@pekanbaru-dr.com');
 end;
 $$;
 

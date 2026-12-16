@@ -25,10 +25,17 @@ terdaftar yang bisa mengakses:
 - Akun yang sama dipakai dashboard dan halaman import SKR
   (`skr.transportbaganbatu.com`) — satu login untuk semuanya.
 - **Membuat user baru**: Supabase Dashboard → Authentication → Users →
-  Add user (email + password). Isi `display_name` di `public.app_users`
-  supaya sidebar dan atribusi Complaint Board menampilkan nama orang, bukan
-  email. Jalankan ulang `supabase/sql/app_users.sql` untuk membuat RPC
-  `app_user_names` yang dipakai lintas user.
+  Add user (email + password). Peran dibaca dari kolom `role` di
+  `public.users`: `Super Admin` (semua menu, termasuk Analisa), `Supervisor`
+  (semua menu kecuali Analisa), `Field Koordinator` (menu operasional:
+  Complaint Board, SKR, Pengiriman, Cuaca, Traffic, About). Role kosong atau
+  tidak dikenal dianggap terbatas. Isi `full_name` supaya sidebar dan atribusi
+  Complaint Board menampilkan nama orang, bukan email. Jalankan
+  `supabase/sql/user_roles.sql` untuk membuat RPC `app_user_names` yang dipakai
+  lintas user. Tabel peran lama sudah tidak dipakai dan boleh dihapus. Jalankan
+  ulang `supabase/sql/auth_lockdown.sql`, `supabase/sql/tasks.sql`,
+  `supabase/sql/skr_upload.sql`, lalu jalankan `supabase/sql/user_roles.sql`
+  di SQL Editor supaya helper RLS dan RPC membaca peran dari `public.users`.
 - **Penting — matikan pendaftaran mandiri**: Authentication → Sign In /
   Providers → Email → matikan "Allow new users to sign up", supaya orang luar
   tidak bisa membuat akun sendiri dan lolos sebagai user terdaftar.
@@ -38,8 +45,8 @@ terdaftar yang bisa mengakses:
   dipakai menarik data langsung lewat API.   Tabel yang dikunci: `equipment`,
   `maintenance_histories`, `service_logs`, `armada_outbound`, `skr_detail`,
   dan `customers` (backup) + `customers_new` — equipment/maintenance/service
-  logs kini **khusus admin utama**, sedangkan SKR/outbound/customers tetap
-  bisa dibaca user terbatas.
+  logs kini **khusus Super Admin dan Supervisor**, sedangkan
+  SKR/outbound/customers tetap bisa dibaca user terbatas.
   Form Complaint Board tetap bisa menampilkan daftar nopol untuk user terbatas
   lewat RPC `app_equipment_plates()` yang hanya mengembalikan kolom nopol.
   Tabel `customers` (backup) dan `customers_new` ini berisi PII dan dikunci

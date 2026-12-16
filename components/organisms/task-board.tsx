@@ -357,8 +357,9 @@ export function TaskBoard({ search, viewMode = "board", canDeleteAll = false }: 
         }
     }, [])
 
-    // Nama pelaku lintas user; RPC hanya mengembalikan email + display_name.
-    // Kalau SQL app_users.sql belum dijalankan, fallback ke bagian sebelum @.
+    // Nama pelaku lintas user; RPC hanya mengembalikan email + display_name
+    // (dari public.users.full_name lewat user_roles.sql). Kalau SQL belum
+    // dijalankan, fallback ke bagian sebelum @.
     useEffect(() => {
         let cancelled = false
         void supabase

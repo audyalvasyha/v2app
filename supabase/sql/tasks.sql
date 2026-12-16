@@ -9,7 +9,7 @@
 --    followed_up_by  → user pertama yang memindahkan ke "sedang di-FU"
 --    resolved_by     → user yang menandai selesai
 --
---  Delete dibatasi ke pembuat komplain atau admin utama. Update tetap
+--  Delete dibatasi ke pembuat komplain atau Super Admin/Supervisor. Update tetap
 --  terbuka untuk kolaborasi, tetapi kolom atribusi tidak bisa diubah.
 --
 --  DIBACA & DITULIS OLEH: browser dengan sesi user terdaftar (menu ada
@@ -112,6 +112,7 @@ create policy tasks_update on public.tasks for update to authenticated using (tr
 
 -- Helper admin untuk policy delete. Disalin dari is_app_admin() supaya
 -- tasks.sql tetap bisa dijalankan mandiri sebelum auth_lockdown.sql.
+-- Peran dibaca dari public.users (Super Admin & Supervisor).
 create or replace function public.is_task_admin()
 returns boolean
 language plpgsql
@@ -120,23 +121,26 @@ security definer
 set search_path = public
 as $$
 declare
-  v_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
+  v_email text := lower(btrim(coalesce(auth.jwt() ->> 'email', '')));
+  v_role  text;
 begin
-  if v_email <> lower('audyal.vasyah@pekanbaru-dr.com') then
+  if v_email = '' then
     return false;
   end if;
 
-  if to_regclass('public.app_users') is null then
-    return true;
+  if to_regclass('public.users') is not null then
+    select lower(btrim(coalesce(u.role, '')))
+      into v_role
+      from public.users u
+     where lower(btrim(u.email)) = v_email
+     limit 1;
+
+    if found then
+      return v_role in ('super admin', 'supervisor');
+    end if;
   end if;
 
-  return coalesce(
-    (select u.role = 'admin'
-       from public.app_users u
-      where lower(u.email) = v_email
-      limit 1),
-    true
-  );
+  return v_email = lower('audyal.vasyah@pekanbaru-dr.com');
 end;
 $$;
 

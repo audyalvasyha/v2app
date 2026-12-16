@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { answerQuestion, AiError } from "@/lib/ai/gemini";
 import { requireUserClient } from "@/lib/ai/user-client";
 import { loadMemories, saveMemories, toPromptMemories } from "@/lib/ai/memory";
+import { canView } from "@/lib/roles";
+import { lookupUserRole } from "@/lib/roles-server";
 
 /**
  * Endpoint chatbot analitik.
@@ -140,6 +142,16 @@ export async function POST(request: Request) {
   // JSON/validasi yang bisa dipakai untuk spam ke route berbiaya AI.
   const auth = await requireUserClient(request)
   if (!auth.ok) return auth.response
+
+  // Analisa (Tanya Midaa) khusus Super Admin. Menu saja tidak cukup: siapa
+  // pun yang memegang JWT bisa memanggil route berbayar ini langsung.
+  const { role } = await lookupUserRole(auth.value.email ?? "")
+  if (!canView(role, "analisa")) {
+    return NextResponse.json(
+      { error: "Menu Analisa hanya untuk Super Admin." },
+      { status: 403 },
+    )
+  }
 
   let question: unknown;
   let rawHistory: unknown = [];

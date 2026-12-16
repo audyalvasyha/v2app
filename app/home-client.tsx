@@ -27,7 +27,8 @@ import { DashboardLayout, type View } from "@/components/templates/dashboard-lay
 import { PageBreadcrumb } from "@/components/molecules/page-breadcrumb"
 import { AuthGate } from "@/components/auth-gate"
 import { buildAlerts } from "@/lib/alerts"
-import { allowedViews, roleForUser, type AppRole } from "@/lib/roles"
+import { allowedViews, isAdminRole, type AppRole } from "@/lib/roles"
+import { fetchSessionRole } from "@/lib/roles-client"
 
 // Tiap menu dimuat sebagai chunk terpisah: chart (recharts ≈ 100 KB+) dan tabel
 // besar cuma diunduh saat tabnya dibuka, bukan saat dashboard pertama dimuat.
@@ -264,16 +265,16 @@ function DashboardContent() {
   // Jadikan 'dashboard' sebagai view default
   const [activeView, setActiveView] = useState<View>('dashboard')
   const [aiChatMounted, setAiChatMounted] = useState(false)
-  // Peran user: default paling sempit sampai `app_users` selesai dibaca, supaya
+  // Peran user: default paling sempit sampai role selesai dibaca, supaya
   // menu admin tidak sempat tampil ke user terbatas. Fail-closed: user tanpa
-  // baris peran — atau saat tabel belum tersedia — tetap terbatas. Hanya baris
-  // eksplisit `role = 'admin'` yang membuka menu admin.
+  // role di `public.users` — atau saat permintaan peran gagal — tetap terbatas.
+  // Sumber peran: kolom `users.role` (lihat lib/roles.ts).
   const [userRole, setUserRole] = useState<AppRole>('terbatas')
   // Jangan jalankan guard menu sebelum role selesai dibaca: kalau tidak,
   // admin yang baru membuka app sempat dianggap terbatas dan dipindah ke
-  // Complaint Board sebelum baris `app_users`-nya terbaca.
+  // Complaint Board sebelum role-nya terbaca.
   const [roleLoaded, setRoleLoaded] = useState(false)
-  /** Nama tampilan dari app_users; email tidak pernah dirender ke UI. */
+  /** Nama tampilan dari `users.full_name`; email tidak pernah dirender ke UI. */
   const [displayName, setDisplayName] = useState<string | null>(null)
 
   useEffect(() => {
@@ -331,25 +332,12 @@ function DashboardContent() {
     let cancelled = false
     async function loadRole() {
       try {
-        const { data } = await supabase.auth.getSession()
-        const email = data.session?.user.email?.toLowerCase()
-        if (!email) return
-        const { data: rows, error: roleError } = await supabase
-          .from('app_users')
-          .select('role,display_name')
-          .eq('email', email)
-          .limit(1)
+        // Server membaca `public.users` (role + full_name) dengan service
+        // role; browser tidak diberi akses SELECT ke tabel itu.
+        const info = await fetchSessionRole()
         if (cancelled) return
-        // Fail-closed untuk semua kegagalan: tabel belum dibuat, RLS, jaringan,
-        // atau baris peran kosong tidak boleh menaikkan user jadi admin.
-        if (roleError) {
-          setUserRole(roleForUser(email, null))
-          setDisplayName(null)
-          return
-        }
-        const row = rows?.[0]
-        setUserRole(roleForUser(email, row?.role))
-        setDisplayName(String(row?.display_name ?? '').trim() || null)
+        setUserRole(info.role)
+        setDisplayName(info.displayName)
       } catch {
         if (!cancelled) {
           setUserRole('terbatas')
@@ -439,7 +427,7 @@ function DashboardContent() {
     // tidak boleh menerima payload equipment/histories/service logs sama
     // sekali — pembatasan menu saja bukan pengamanan data.
     if (!roleLoaded) return
-    if (userRole !== 'admin') {
+    if (!isAdminRole(userRole)) {
       setEquipments([])
       setHistories([])
       setServiceLogs([])
@@ -612,7 +600,7 @@ function DashboardContent() {
   // sepanjang waktu, atau search lintas menu. Dashboard dan chart sudah cukup
   // dengan window 120 hari di atas.
   useEffect(() => {
-    if (!roleLoaded || userRole !== 'admin') return
+    if (!roleLoaded || !isAdminRole(userRole)) return
     if (isLoading || isRefreshing.current) return
     const needsFullHistory =
       activeView === 'equipment' || activeView === 'maintenance' || !!searchLower
@@ -1243,7 +1231,7 @@ function DashboardContent() {
   // Role terbatas hanya boleh membuka Complaint Board; jangan tampilkan alert
   // servis/pengiriman yang menuju menu khusus admin.
   const visibleAlerts = useMemo(
-    () => (userRole === 'admin' ? alerts : alerts.filter((alert) => alert.view === 'tugas')),
+    () => (isAdminRole(userRole) ? alerts : alerts.filter((alert) => alert.view === 'tugas')),
     [alerts, userRole],
   )
 
@@ -1337,7 +1325,7 @@ function DashboardContent() {
           <TaskBoard
             search={filters.search ?? ''}
             viewMode={activeView === 'review' ? 'review' : 'board'}
-            canDeleteAll={userRole === 'admin'}
+            canDeleteAll={isAdminRole(userRole)}
           />
         )}
 

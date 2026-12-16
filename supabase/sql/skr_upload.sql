@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════════
 --  Akses upload SKR (sub-app skr.transportbaganbatu.com)
 --
---  Sifat halaman : login wajib (Supabase Auth, admin tunggal)
+--  Sifat halaman : login wajib (Supabase Auth; Super Admin & Supervisor)
 --  Akses DB      : authenticated — UPSERT harian via RPC atomik
 --
 --  POLA IMPORT: harian H+1. File CSV berisi data terbaru dari sistem;
@@ -48,9 +48,12 @@ security definer
 set search_path = public
 as $$
 declare
-  v_inserted bigint;
-  v_updated  bigint;
-  v_dupes bigint;
+  v_inserted   bigint;
+  v_updated    bigint;
+  v_dupes      bigint;
+  v_email      text;
+  v_role       text;
+  v_role_found boolean := false;
 begin
   -- Hanya user yang sudah login lewat Supabase Auth yang boleh menjalankan.
   if auth.uid() is null then
@@ -59,18 +62,23 @@ begin
 
   -- Import SKR mengubah data operasional seluruh armada. Jangan hanya
   -- mengandalkan menu UI: siapa pun yang memegang JWT authenticated bisa
-  -- memanggil RPC ini langsung lewat PostgREST. Samakan dengan lib/roles.ts:
-  -- hanya admin utama yang boleh menulis.
-  if lower(coalesce(auth.jwt() ->> 'email', '')) <> lower('audyal.vasyah@pekanbaru-dr.com')
-     or (
-       to_regclass('public.app_users') is not null
-       and exists (
-         select 1
-           from public.app_users u
-          where lower(u.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
-            and u.role <> 'admin'
-       )
-     ) then
+  -- memanggil RPC ini langsung lewat PostgREST. Peran dibaca dari
+  -- public.users (sama dengan lib/roles.ts): Super Admin & Supervisor.
+  v_email := lower(btrim(coalesce(auth.jwt() ->> 'email', '')));
+  if to_regclass('public.users') is not null then
+    select lower(btrim(coalesce(u.role, '')))
+      into v_role
+      from public.users u
+     where lower(btrim(u.email)) = v_email
+     limit 1;
+    v_role_found := found;
+  end if;
+
+  if v_role_found then
+    if v_role not in ('super admin', 'supervisor') then
+      raise exception 'Hanya admin yang boleh import SKR' using errcode = '42501';
+    end if;
+  elsif v_email <> lower('audyal.vasyah@pekanbaru-dr.com') then
     raise exception 'Hanya admin yang boleh import SKR' using errcode = '42501';
   end if;
 

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { chatCompletion, OpenKeyError } from "@/lib/ai/openkey"
 import { callGemini, AiError } from "@/lib/ai/gemini"
 import { requireUserClient } from "@/lib/ai/user-client"
+import { canView } from "@/lib/roles"
+import { lookupUserRole } from "@/lib/roles-server"
 import { compactNilai, formatNilai, formatQty } from "@/lib/skr-status"
 import { evalStatus, formatPct, type KpiStatus } from "@/lib/analisa-kpi"
 
@@ -383,6 +385,15 @@ export async function POST(request: Request) {
     // Auth dulu — endpoint berbayar tidak untuk pengunjung anonim.
     const auth = await requireUserClient(request)
     if (!auth.ok) return auth.response
+
+    // Analisa khusus Super Admin (Supervisor: penuh kecuali Analisa).
+    const { role } = await lookupUserRole(auth.value.email ?? "")
+    if (!canView(role, "analisa")) {
+        return NextResponse.json(
+            { error: "Menu Analisa hanya untuk Super Admin." },
+            { status: 403 },
+        )
+    }
 
     // Kuota dihitung per user SETELAH identitas terverifikasi, sebelum
     // satu rupiah kredit model disentuh. 429 (bukan 400) supaya jelas

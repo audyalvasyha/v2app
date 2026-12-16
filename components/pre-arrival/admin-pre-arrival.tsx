@@ -9,7 +9,8 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { usePageTitle } from "@/hooks/use-page-title"
-import { roleForUser } from "@/lib/roles"
+import { isAdminRole } from "@/lib/roles"
+import { fetchSessionRole } from "@/lib/roles-client"
 import { readApiError } from "@/lib/pre-arrival/client"
 import { todayWib } from "@/lib/pre-arrival/format"
 import type {
@@ -68,13 +69,8 @@ export function PreArrivalAdmin() {
       const userEmail = session.user.email?.trim().toLowerCase() ?? ""
       if (!cancelled) setEmail(userEmail)
 
-      const { data: row } = await supabase
-        .from("app_users")
-        .select("role")
-        .eq("email", userEmail)
-        .maybeSingle()
-
-      if (!cancelled) setIsAdmin(roleForUser(userEmail, row?.role) === "admin")
+      const info = await fetchSessionRole(session.access_token)
+      if (!cancelled) setIsAdmin(isAdminRole(info.role))
     }
 
     void boot()
