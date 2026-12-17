@@ -23,12 +23,16 @@ import {
     ArrowUpDown,
     ChevronDown,
     ChevronUp,
+    Clock3,
     Download,
     Moon,
+    Send,
+    Truck,
     X,
 } from "lucide-react"
 import { FilterToolbar } from "@/components/molecules/filter-toolbar"
 import { FilterChips } from "@/components/molecules/filter-chips"
+import { StatTile } from "@/components/molecules/stat-tile"
 import { cn } from "@/lib/utils"
 import { APP_TIMEZONE, formatNumber } from "@/lib/format"
 import {
@@ -47,6 +51,8 @@ import {
 interface OutboundTableProps {
     /** Baris `armada_outbound` hasil query halaman induk (sudah terfilter tanggal) */
     outbounds: any[]
+    /** Baris tanpa jam_out & jam_in pada rentang tanggal aktif — untuk tile belum scan out */
+    pendingOutbounds: any[]
     isLoading: boolean
     error: string | null
     /** Rentang tanggal aktif — dikirim dari halaman induk (sumber fetch) */
@@ -149,6 +155,7 @@ function tanggalWIB(value: string | null | undefined): string {
 
 function OutboundTableImpl({
     outbounds,
+    pendingOutbounds,
     isLoading,
     error,
     dateFrom,
@@ -169,6 +176,33 @@ function OutboundTableImpl({
         const id = window.setInterval(() => setNow(Date.now()), 1_000)
         return () => window.clearInterval(id)
     }, [])
+
+    // 0. Metrik mengikuti rentang tanggal & pencarian (prop `outbounds`), bukan
+    //    filter status — angka tidak berubah drastis saat chip status diganti.
+    const metrics = useMemo(() => {
+        let totalMinutes = 0
+        let durationCount = 0
+        for (const row of outbounds) {
+            // `created_at` = order masuk, `jam_out` = scan out.
+            const minutes = durationMinutesFromTimestamps(row.created_at, row.jam_out)
+            if (minutes == null) continue
+            totalMinutes += minutes
+            durationCount += 1
+        }
+
+        const pendingUnits = new Set<string>()
+        for (const row of pendingOutbounds) {
+            const plate = String(row.no_polisi ?? "").trim().toUpperCase()
+            const key = plate || String(row.freight_order ?? row.created_at ?? "").trim()
+            if (key) pendingUnits.add(key)
+        }
+
+        return {
+            averageScanOutMinutes: durationCount > 0 ? totalMinutes / durationCount : null,
+            pendingScanOut: pendingUnits.size,
+            totalDeliveries: outbounds.length,
+        }
+    }, [outbounds, pendingOutbounds])
 
     // 1. Filter status saja — pencarian nopol/FO ditangani search header; kabul
     //    entri data yang sudah terfilter (prop `outbounds` dari DashboardContent).
@@ -268,6 +302,34 @@ function OutboundTableImpl({
 
     return (
         <div className="space-y-4">
+            {/* TILE METRIK */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <StatTile
+                    label="Average Scan Out"
+                    value={formatDuration(metrics.averageScanOutMinutes)}
+                    icon={<Clock3 />}
+                    title="Rata-rata waktu dari order dibuat sampai jam keluar (scan out)"
+                    hint="Rata-rata order dibuat → scan out"
+                    compact
+                />
+                <StatTile
+                    label="Total Mobil Belum Scan Out"
+                    value={formatNumber(metrics.pendingScanOut)}
+                    icon={<Truck />}
+                    title="Jumlah nopol unik tanpa jam keluar dan jam masuk pada rentang tanggal aktif"
+                    hint="Unit tanpa jam keluar"
+                    compact
+                />
+                <StatTile
+                    label="Total Pengiriman"
+                    value={formatNumber(metrics.totalDeliveries)}
+                    icon={<Send />}
+                    title="Jumlah baris pengiriman pada rentang tanggal aktif"
+                    hint="Baris pengiriman pada rentang ini"
+                    compact
+                />
+            </div>
+
             {/* KONTROL — kiri: rentang tanggal; kanan: reset + export + urutan + paginasi */}
             <FilterToolbar
                 date={{

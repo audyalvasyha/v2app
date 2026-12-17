@@ -163,23 +163,19 @@ export function MonitoringPageSkeleton() {
   )
 }
 
-/** Pengiriman: ringkasan ritase, toolbar tanggal, chip status, tabel 8 kolom. */
+/** Pengiriman: 3 tile metrik, toolbar tanggal, chip status, tabel 7 kolom. */
 export function OutboundPageSkeleton() {
   return (
     <div className="space-y-4" role="status" aria-busy="true">
       <LoadingLabel text="Memuat pengiriman…" />
-      <div className="rounded-xl border border-border/70 bg-card px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1.5">
-            <Skeleton className="h-3.5 w-28" />
-            <Skeleton className="h-3 w-56 max-w-full" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className="rounded-xl border border-border/70 bg-card px-3 py-2.5 shadow-sm">
+            <Skeleton className="h-3 w-28" />
+            <Skeleton className="mt-2 h-5 w-20" />
+            <Skeleton className="mt-1 h-2.5 w-36 max-w-full" />
           </div>
-          <div className="flex gap-1.5">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <Skeleton key={i} className="h-6 w-16 rounded-full" />
-            ))}
-          </div>
-        </div>
+        ))}
       </div>
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <Skeleton className="h-9 w-full max-w-[290px] rounded-lg" />

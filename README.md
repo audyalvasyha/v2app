@@ -148,6 +148,7 @@ lewat view `skr_ringkasan`):
 - **Toolbar konsisten** dengan menu Pengiriman: tanggal + pencarian sejajar satu baris.
 
 ### Pengiriman
+- Tiga tile metrik di atas tabel: **Average Scan Out** (rata-rata waktu order dibuat sampai scan out), **Total Mobil Belum Scan Out** (nopol unik tanpa jam keluar/masuk), dan **Total Pengiriman** (jumlah baris pada rentang tanggal aktif).
 - Tabel `armada_outbound` dengan filter rentang tanggal WIB + pencarian.
 - Status keberangkatan per durasi tempuh; export CSV dari sisi klien.
 

@@ -301,6 +301,8 @@ function DashboardContent() {
   const [histories, setHistories] = useState<any[]>([])
   const [serviceLogs, setServiceLogs] = useState<any[]>([])
   const [outbounds, setOutbounds] = useState<any[]>([])
+  /** Baris belum scan out (jam_out & jam_in kosong) pada rentang tanggal aktif */
+  const [pendingOutbounds, setPendingOutbounds] = useState<any[]>([])
   const [skrDetails, setSkrDetails] = useState<any[]>([])
   /** Daftar customer untuk menerjemahkan customer_id → nama toko di menu SKR */
   const [customers, setCustomers] = useState<any[]>([])
@@ -674,26 +676,40 @@ function DashboardContent() {
 
     setIsOutboundFetching(true)
     try {
+      // Batas akhir +1 hari (lt) karena jam_out berisi jam.
+      let toNext: Date | null = null
+      if (hasTo) {
+        toNext = new Date(`${end}T00:00:00+07:00`)
+        toNext.setDate(toNext.getDate() + 1)
+      }
       let filters = supabase.from('armada_outbound').select(OUTBOUND_COLS)
       if (hasFrom) filters = filters.gte('jam_out', `${start}T00:00:00+07:00`)
-      if (hasTo) {
-        // Batas akhir dikasih +1 hari (lt) karena jam_out berisi jam.
-        const toNext = new Date(`${end}T00:00:00+07:00`)
-        toNext.setDate(toNext.getDate() + 1)
-        filters = filters.lt('jam_out', toNext.toISOString())
-      }
+      if (toNext) filters = filters.lt('jam_out', toNext.toISOString())
       let query = filters.order('jam_out', { ascending: false })
       // Tanpa rentang sama sekali, seluruh riwayat bisa puluhan ribu baris —
       // batasi supaya payload tetap wajar.
       if (noRange) query = query.limit(10000)
 
-      const res = await query
+      // Order yang belum scan out tidak punya jam_out, jadi tidak ikut rentang
+      // jam_out di atas. Ambil terpisah dengan rentang created_at yang sama
+      // untuk tile "Total Mobil Belum Scan Out".
+      let pendingQuery = supabase
+        .from('armada_outbound')
+        .select('freight_order,no_polisi,created_at')
+        .is('jam_out', null)
+        .is('jam_in', null)
+      if (hasFrom) pendingQuery = pendingQuery.gte('created_at', `${start}T00:00:00+07:00`)
+      if (toNext) pendingQuery = pendingQuery.lt('created_at', toNext.toISOString())
+      pendingQuery = pendingQuery.order('created_at', { ascending: false }).limit(1000)
+
+      const [res, pendingRes] = await Promise.all([query, pendingQuery])
       if (res.error) {
         setOutboundError(res.error.message)
       } else {
         setOutboundError(null)
         setOutbounds(res.data || [])
       }
+      setPendingOutbounds(pendingRes.error ? [] : pendingRes.data || [])
     } catch (e) {
       setOutboundError(e instanceof Error ? e.message : 'Gagal memuat pengiriman')
     } finally {
@@ -1042,6 +1058,15 @@ function DashboardContent() {
     )
   }, [outbounds, searchLower])
 
+  const filteredPendingOutbounds = useMemo(() => {
+    if (!searchLower) return pendingOutbounds
+    return pendingOutbounds.filter(
+      (o) =>
+        String(o.no_polisi ?? "").toLowerCase().includes(searchLower) ||
+        String(o.freight_order ?? "").toLowerCase().includes(searchLower),
+    )
+  }, [pendingOutbounds, searchLower])
+
   /** Hasil pencarian lintas menu untuk dropdown search header (pola command
    *  palette). Data mentah — BUKAN hasil filter view aktif — supaya mencari
    *  berasal dari Dashboard pun tetap mendapat jawaban. Masing-masing grup
@@ -1389,6 +1414,7 @@ function DashboardContent() {
         {activeView === 'pengiriman' && (
           <OutboundTable
             outbounds={filteredOutbounds}
+            pendingOutbounds={filteredPendingOutbounds}
             isLoading={isLoading && outboundError == null}
             error={outboundError}
             dateFrom={outboundRange.from}
