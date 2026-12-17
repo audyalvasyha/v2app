@@ -20,9 +20,11 @@ import {
     PaginationPrevious,
 } from "@/components/ui/pagination"
 import {
+    Check,
     ChevronDown,
     ChevronRight,
     ArrowUpDown,
+    Copy,
     Wrench,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -55,7 +57,80 @@ interface Props {
 const PAGE_SIZE = 10
 type SortKey = "urgency" | "dueDate" | "odometer" | "equipmentId"
 
+/** Nilai clipboard odometer: angka bulat tanpa titik pemisah ribuan. */
+function odometerCopyValue(value: unknown): string {
+    if (value == null || value === "") return ""
+    if (typeof value === "number") return Number.isFinite(value) ? String(Math.round(value)) : ""
+    return String(value).replace(/\./g, "").trim()
+}
 
+/**
+ * Nilai yang bisa diklik untuk disalin ke clipboard. Klik berhenti di sini
+ * supaya baris tabel tidak ikut terbuka/tertutup, dan ikon berubah menjadi
+ * centang selama 2 detik sebagai tanda berhasil disalin.
+ */
+function CopyValue({
+    value,
+    children,
+    className,
+    title = "Klik untuk menyalin",
+}: {
+    value: string
+    children: React.ReactNode
+    className?: string
+    title?: string
+}) {
+    const [copied, setCopied] = useState(false)
+
+    if (!value) return <span className={className}>{children}</span>
+
+    const markCopied = () => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 2000)
+    }
+
+    const copy = (e: React.MouseEvent) => {
+        e.stopPropagation()
+        if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(value).then(markCopied).catch(() => {})
+            return
+        }
+        // Fallback untuk browser/konteks tanpa Clipboard API (mis. HTTP biasa).
+        const area = document.createElement("textarea")
+        area.value = value
+        area.setAttribute("readonly", "")
+        area.style.position = "fixed"
+        area.style.opacity = "0"
+        document.body.appendChild(area)
+        area.select()
+        try {
+            if (document.execCommand("copy")) markCopied()
+        } catch {
+            // Gagal menyalin — biarkan nilai tetap tampil.
+        }
+        area.remove()
+    }
+
+    return (
+        <button
+            type="button"
+            onClick={copy}
+            title={copied ? "Tersalin" : title}
+            aria-label={copied ? "Tersalin" : `${title}: ${value}`}
+            className={cn(
+                "inline-flex max-w-full cursor-pointer items-center gap-1 rounded-sm text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                className,
+            )}
+        >
+            {children}
+            {copied ? (
+                <Check className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+                <Copy className="h-3 w-3 shrink-0 opacity-50" />
+            )}
+        </button>
+    )
+}
 
 function ServiceMonitoringTableImpl({
     equipments,
@@ -213,6 +288,9 @@ function ServiceMonitoringTableImpl({
                                     : "—"
                                 const rel = relativeDaysLabel(status.remainingDays)
                                 const kmLabel = remainingKmLabel(status.remainingKm)
+                                const equipmentId = String(item.equipment_id ?? "").trim()
+                                const odometerCopy = odometerCopyValue(item.last_odometer)
+                                const odometerLabel = Number(item.last_odometer ?? 0).toLocaleString("id-ID")
 
                                 return (
                                     <Fragment key={String(item.id)}>
@@ -237,9 +315,13 @@ function ServiceMonitoringTableImpl({
                                                 </span>
                                             </TableCell>
                                             <TableCell className="py-2.5">
-                                                <div className="text-sm font-semibold leading-none tracking-tight">
+                                                <CopyValue
+                                                    value={equipmentId}
+                                                    title="Salin Equipment ID"
+                                                    className="text-sm font-semibold leading-none tracking-tight"
+                                                >
                                                     {item.equipment_id}
-                                                </div>
+                                                </CopyValue>
                                                 <div className="mt-1.5 flex max-w-[200px] items-center gap-1.5 truncate text-xs text-muted-foreground">
                                                     <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
                                                         {item.license_plate || "—"}
@@ -277,10 +359,16 @@ function ServiceMonitoringTableImpl({
                                                 {latestLog?.next_service_odometer != null ? (
                                                     <div className="space-y-1.5 pr-2">
                                                         <div className="flex items-baseline justify-between gap-3 text-xs tabular-nums">
-                                                            <span className="font-medium">
-                                                                {Number(item.last_odometer ?? 0).toLocaleString("id-ID")}
-                                                                <span className="ml-0.5 font-normal text-muted-foreground">km</span>
-                                                            </span>
+                                                            <CopyValue
+                                                                value={odometerCopy}
+                                                                title="Salin odometer tanpa titik"
+                                                                className="font-medium"
+                                                            >
+                                                                <span>
+                                                                    {odometerLabel}
+                                                                    <span className="ml-0.5 font-normal text-muted-foreground">km</span>
+                                                                </span>
+                                                            </CopyValue>
                                                             <span className="text-muted-foreground">
                                                                 target {Number(latestLog.next_service_odometer).toLocaleString("id-ID")} km
                                                             </span>
@@ -344,14 +432,27 @@ function ServiceMonitoringTableImpl({
                                                                 <p className="text-xs font-semibold text-muted-foreground">
                                                                     Riwayat servis
                                                                 </p>
-                                                                <p className="mt-1 text-sm font-semibold tracking-tight">
-                                                                    {item.equipment_id}
-                                                                    {item.license_plate ? ` · ${item.license_plate}` : ""}
+                                                                <p className="mt-1 flex flex-wrap items-center gap-1 text-sm font-semibold tracking-tight">
+                                                                    <CopyValue
+                                                                        value={equipmentId}
+                                                                        title="Salin Equipment ID"
+                                                                    >
+                                                                        {item.equipment_id}
+                                                                    </CopyValue>
+                                                                    {item.license_plate && (
+                                                                        <span className="font-normal text-muted-foreground">· {item.license_plate}</span>
+                                                                    )}
                                                                 </p>
                                                             </div>
                                                             <div className="flex flex-wrap items-center gap-1.5">
-                                                                <Badge variant="outline" className="bg-background">
-                                                                    Odo {Number(item.last_odometer ?? 0).toLocaleString("id-ID")} km
+                                                                <Badge variant="outline" className="bg-background p-0">
+                                                                    <CopyValue
+                                                                        value={odometerCopy}
+                                                                        title="Salin odometer tanpa titik"
+                                                                        className="h-6 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                                                                    >
+                                                                        Odo {odometerLabel} km
+                                                                    </CopyValue>
                                                                 </Badge>
                                                                 {item.construction_year && (
                                                                     <Badge variant="outline" className="bg-background">

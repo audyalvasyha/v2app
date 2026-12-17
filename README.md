@@ -74,6 +74,7 @@ Ringkasan satu layar untuk inventaris unit, ketersediaan, biaya, dan jadwal serv
 ### Servis Rutin
 - Chip KPI untuk memfilter status: Terlewat, Segera, Aman, Tanpa jadwal.
 - Urutan berdasarkan prioritas, jarak servis (hari/km), dan biaya.
+- Klik Equipment ID atau angka odometer untuk menyalin; odometer disalin tanpa titik.
 - Bar progres siklus servis per unit; baris bisa diklik untuk membuka riwayat servis.
 - Pagination internal.
 
