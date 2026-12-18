@@ -40,6 +40,7 @@ import {
     durationSecondsFromTimestamps,
     elapsedHoursSince,
     elapsedSecondsSince,
+    formatClockDuration,
     formatClockDurationShort,
     formatDuration,
     isOutboundOvernight,
@@ -131,6 +132,38 @@ function formatJam(value: string | null | undefined): string {
 }
 
 /**
+ * "2026-11-04 00:00:00" — tanggal + jam waktu Jakarta (WIB, UTC+7) untuk export.
+ * Nilai ber-zona ("Z" / "+00:00" / "+07:00") dikonversi ke Asia/Jakarta;
+ * nilai tanpa zona dipakai apa adanya sebagai waktu Jakarta (sama seperti formatJam).
+ */
+function formatWaktuWIB(value: string | null | undefined): string {
+    const s = value == null ? "" : String(value).trim()
+    if (!s) return ""
+
+    if (/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s)) {
+        const d = new Date(s)
+        if (Number.isNaN(d.getTime())) return ""
+        const parts = new Intl.DateTimeFormat("en-CA", {
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+            timeZone: APP_TIMEZONE,
+        }).formatToParts(d)
+        const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ""
+        return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`
+    }
+
+    // Tanpa penanda zona: angka di dalam string sudah waktu Jakarta.
+    const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(s)
+    if (!match) return ""
+    return `${match[1]}-${match[2]}-${match[3]} ${match[4].padStart(2, "0")}:${match[5]}:${match[6] ?? "00"}`
+}
+
+/**
  * Menit sejak tengah malam (waktu Jakarta) — diturunkan dari formatJam supaya
  * tabel dan kartu rata-rata selalu menampilkan jam yang identik.
  */
@@ -180,13 +213,14 @@ function OutboundTableImpl({
     // 0. Metrik mengikuti rentang tanggal & pencarian (prop `outbounds`), bukan
     //    filter status — angka tidak berubah drastis saat chip status diganti.
     const metrics = useMemo(() => {
-        let totalMinutes = 0
+        let totalSeconds = 0
         let durationCount = 0
         for (const row of outbounds) {
-            // `created_at` = order masuk, `jam_out` = scan out.
-            const minutes = durationMinutesFromTimestamps(row.created_at, row.jam_out)
-            if (minutes == null) continue
-            totalMinutes += minutes
+            // `created_at` = order masuk, `jam_out` = scan out. Hitung per detik
+            // supaya rata-rata bisa ditampilkan utuh dalam hh:mm:ss.
+            const seconds = durationSecondsFromTimestamps(row.created_at, row.jam_out)
+            if (seconds == null) continue
+            totalSeconds += seconds
             durationCount += 1
         }
 
@@ -198,7 +232,7 @@ function OutboundTableImpl({
         }
 
         return {
-            averageScanOutMinutes: durationCount > 0 ? totalMinutes / durationCount : null,
+            averageScanOutSeconds: durationCount > 0 ? totalSeconds / durationCount : null,
             pendingScanOut: pendingUnits.size,
             totalDeliveries: outbounds.length,
         }
@@ -250,7 +284,7 @@ function OutboundTableImpl({
 
     // ── EXPORT CSV ────────────────────────────────────────────────────────
     const handleExportCsv = () => {
-        const header = ["Freight Order", "No. Polisi", "Jam Out", "Jam In", "Durasi (hh:mm)", "Durasi berjalan (hh:mm)", "Status"]
+        const header = ["Freight Order", "No. Polisi", "Jam Out (WIB)", "Jam In (WIB)", "Durasi (hh:mm)", "Durasi berjalan (hh:mm)", "Status"]
         const lines = rows.map((row) => {
             const info = outboundStatus(row.jam_out, row.jam_in)
             // Durasi diekspor dalam hh:mm agar identik dengan kolom tabel;
@@ -268,8 +302,8 @@ function OutboundTableImpl({
             return [
                 escape(formatFreightOrder(row.freight_order)),
                 escape(String(row.no_polisi ?? "")),
-                escape(row.jam_out ?? ""),
-                escape(row.jam_in ?? ""),
+                escape(formatWaktuWIB(row.jam_out)),
+                escape(formatWaktuWIB(row.jam_in)),
                 durasi == null ? "" : formatClockDurationShort(durasi),
                 berjalan == null ? "" : formatClockDurationShort(berjalan),
                 escape(info.label),
@@ -306,7 +340,7 @@ function OutboundTableImpl({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <StatTile
                     label="Average Scan Out"
-                    value={formatDuration(metrics.averageScanOutMinutes)}
+                    value={formatClockDuration(metrics.averageScanOutSeconds)}
                     icon={<Clock3 />}
                     title="Rata-rata waktu dari order dibuat sampai jam keluar (scan out)"
                     hint="Rata-rata order dibuat → scan out"
