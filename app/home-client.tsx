@@ -118,7 +118,6 @@ function isMissingTypeVehicleColumn(message: string): boolean {
 }
 const HISTORY_COLS = "id,tanggal,equipment_id,license_plate,nama_barang_atau_jasa,jumlah_harga"
 const SERVICE_LOG_COLS = "equipment_id,service_date,next_service_date,next_service_odometer,odometer_at_service"
-const OUTBOUND_COLS = "freight_order,no_polisi,jam_out,jam_in,created_at"
 /**
  * Menu yang memakai dataset berat — penentu defer fetch (lihat effect
  * fetchSkr/fetchOutbounds di DashboardContent). Analisa memakai keduanya:
@@ -656,8 +655,9 @@ function DashboardContent() {
     }
   }, [activeView, searchLower])
 
-  // armada_outbound di-fetch terpisah sesuai rentang tanggal menu Pengiriman
-  // — tanpa ini, seluruh tabel besar ikut termuat setiap kali app dibuka.
+  // armada_outbound diambil lewat /api/outbound sesuai rentang tanggal menu
+  // Pengiriman. Server yang menggabungkan tanggal expected departure dari
+  // pre_arrival_tasks (tabel itu tidak bisa dibaca langsung oleh browser).
   const fetchOutbounds = useCallback(async (from: string, to: string) => {
     // Rentang kosong berarti "Semua tanggal" (preset di DateRangeField).
     // Format hanya divalidasi untuk tanggal yang benar-benar diisi; input
@@ -669,47 +669,37 @@ function DashboardContent() {
       setOutboundError('Rentang tanggal tidak valid. Pilih tanggal dari dan sampai.')
       return
     }
-    // Bila rentang terbalik (dari > sampai), balik otomatis agar hasilnya
-    // konsisten alih-alih kosong tanpa penjelasan.
-    const [start, end] = hasFrom && hasTo && from > to ? [to, from] : [from, to]
-    const noRange = !hasFrom && !hasTo
 
     setIsOutboundFetching(true)
     try {
-      // Batas akhir +1 hari (lt) karena jam_out berisi jam.
-      let toNext: Date | null = null
-      if (hasTo) {
-        toNext = new Date(`${end}T00:00:00+07:00`)
-        toNext.setDate(toNext.getDate() + 1)
+      const { data: sessionData } = await supabase.auth.getSession()
+      const token = sessionData.session?.access_token
+      if (!token) {
+        setOutboundError('Sesi tidak ditemukan. Silakan masuk ulang.')
+        return
       }
-      let filters = supabase.from('armada_outbound').select(OUTBOUND_COLS)
-      if (hasFrom) filters = filters.gte('jam_out', `${start}T00:00:00+07:00`)
-      if (toNext) filters = filters.lt('jam_out', toNext.toISOString())
-      let query = filters.order('jam_out', { ascending: false })
-      // Tanpa rentang sama sekali, seluruh riwayat bisa puluhan ribu baris —
-      // batasi supaya payload tetap wajar.
-      if (noRange) query = query.limit(10000)
-
-      // Order yang belum scan out tidak punya jam_out, jadi tidak ikut rentang
-      // jam_out di atas. Ambil terpisah dengan rentang created_at yang sama
-      // untuk tile "Total Mobil Belum Scan Out".
-      let pendingQuery = supabase
-        .from('armada_outbound')
-        .select('freight_order,no_polisi,created_at')
-        .is('jam_out', null)
-        .is('jam_in', null)
-      if (hasFrom) pendingQuery = pendingQuery.gte('created_at', `${start}T00:00:00+07:00`)
-      if (toNext) pendingQuery = pendingQuery.lt('created_at', toNext.toISOString())
-      pendingQuery = pendingQuery.order('created_at', { ascending: false }).limit(1000)
-
-      const [res, pendingRes] = await Promise.all([query, pendingQuery])
-      if (res.error) {
-        setOutboundError(res.error.message)
-      } else {
-        setOutboundError(null)
-        setOutbounds(res.data || [])
+      const params = new URLSearchParams()
+      if (hasFrom) params.set('from', from)
+      if (hasTo) params.set('to', to)
+      const query = params.toString()
+      const response = await fetch(`/api/outbound${query ? `?${query}` : ''}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      })
+      const body = (await response.json().catch(() => null)) as
+        | { outbounds?: unknown; pendingOutbounds?: unknown; error?: unknown }
+        | null
+      if (!response.ok) {
+        setOutboundError(
+          typeof body?.error === 'string' && body.error.trim()
+            ? body.error
+            : 'Gagal memuat pengiriman',
+        )
+        return
       }
-      setPendingOutbounds(pendingRes.error ? [] : pendingRes.data || [])
+      setOutboundError(null)
+      setOutbounds(Array.isArray(body?.outbounds) ? body.outbounds : [])
+      setPendingOutbounds(Array.isArray(body?.pendingOutbounds) ? body.pendingOutbounds : [])
     } catch (e) {
       setOutboundError(e instanceof Error ? e.message : 'Gagal memuat pengiriman')
     } finally {

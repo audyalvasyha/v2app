@@ -149,7 +149,7 @@ lewat view `skr_ringkasan`):
 
 ### Pengiriman
 - Tiga tile metrik di atas tabel: **Average Scan Out** (rata-rata waktu order dibuat sampai scan out, format `hh:mm:ss`), **Total Mobil Belum Scan Out** (nopol unik tanpa jam keluar/masuk), dan **Total Pengiriman** (jumlah baris pada rentang tanggal aktif).
-- Tabel `armada_outbound` dengan filter rentang tanggal WIB + pencarian.
+- Tabel `armada_outbound` dengan filter rentang tanggal WIB + pencarian. Tanggal FO dan filter tanggal mengikuti `pre_arrival_tasks.tanggal` (tanggal expected departure Pre Arrival) untuk freight_order + nopol yang sama; FO tanpa task Pre Arrival tetap memakai aturan lama (`jam_out` untuk tabel, `created_at` untuk pending). Data diambil lewat `/api/outbound`.
 - Status keberangkatan per durasi tempuh; export CSV dari sisi klien dengan jam Out/In dalam WIB (UTC+7, format `YYYY-MM-DD HH:mm:ss`).
 
 ### Import SKR (sub-app `skr.transportbaganbatu.com`)

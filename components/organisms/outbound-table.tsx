@@ -54,6 +54,7 @@ interface OutboundTableProps {
     outbounds: any[]
     /** Baris tanpa jam_out & jam_in pada rentang tanggal aktif — untuk tile belum scan out */
     pendingOutbounds: any[]
+    /** `expected_departure` (YYYY-MM-DD) dari pre_arrival_tasks sudah menempel di tiap baris */
     isLoading: boolean
     error: string | null
     /** Rentang tanggal aktif — dikirim dari halaman induk (sumber fetch) */
@@ -465,6 +466,11 @@ function OutboundTableImpl({
                                     : null
                                 const menginap = isOutboundOvernight(row.jam_out, row.jam_in, now)
                                 const hoursOut = elapsedHoursSince(row.jam_out, now)
+                                // Tanggal FO = expected departure Pre Arrival bila ada;
+                                // fallback ke created_at untuk FO tanpa task Pre Arrival.
+                                const tanggalFO = row.expected_departure
+                                    ? tanggalWIB(`${String(row.expected_departure)}T00:00:00+07:00`)
+                                    : tanggalWIB(row.created_at)
                                 return (
                                     <TableRow key={rowKey(row, i)} className="transition-colors hover:bg-muted/40">
                                         <TableCell className="py-2.5 text-center font-mono text-sm tabular-nums text-muted-foreground">
@@ -477,9 +483,16 @@ function OutboundTableImpl({
                                             >
                                                 {formatFreightOrder(row.freight_order)}
                                             </div>
-                                            {row.created_at && (
-                                                <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                                                    {tanggalWIB(row.created_at)}
+                                            {(row.expected_departure || row.created_at) && (
+                                                <div
+                                                    className="mt-0.5 truncate text-xs text-muted-foreground"
+                                                    title={
+                                                        row.expected_departure
+                                                            ? "Tanggal expected departure (Pre Arrival)"
+                                                            : undefined
+                                                    }
+                                                >
+                                                    {tanggalFO}
                                                 </div>
                                             )}
                                         </TableCell>
